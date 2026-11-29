@@ -1,7 +1,9 @@
 package com.nuvio.tv.core.player
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ForkDeadLinksTest {
@@ -24,5 +26,17 @@ class ForkDeadLinksTest {
         assertNull(ForkDeadLinks.placeholderName("https://aio.example.it/static/200.mp4"))
         assertNull(ForkDeadLinks.placeholderName("https://cdn.example.com/static/downloading.mp4.mkv"))
         assertNull(ForkDeadLinks.placeholderName("https://cdn.example.com/media/downloading.mp4"))
+    }
+
+    @Test
+    fun `files too small for a film or an episode are placeholders`() {
+        // ElfHosted slate.mp4 seen on 29/11/2026.
+        assertTrue(ForkDeadLinks.isTooSmall(3_966_528L))
+        assertTrue(ForkDeadLinks.isTooSmall(ForkDeadLinks.MIN_VIDEO_BYTES - 1))
+        assertFalse(ForkDeadLinks.isTooSmall(ForkDeadLinks.MIN_VIDEO_BYTES))
+        assertFalse(ForkDeadLinks.isTooSmall(180L * 1024 * 1024))
+        // Unknown size: never judged.
+        assertFalse(ForkDeadLinks.isTooSmall(null))
+        assertFalse(ForkDeadLinks.isTooSmall(0L))
     }
 }

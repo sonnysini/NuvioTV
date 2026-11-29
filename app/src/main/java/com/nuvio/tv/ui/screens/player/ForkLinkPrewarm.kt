@@ -101,9 +101,20 @@ internal object ForkLinkPrewarm {
                         forget(url)
                         return@prewarm placeholder
                     }
+                    val total = when (response.code) {
+                        206 -> totalFromContentRange(response.header("Content-Range"))
+                        200 -> response.header("Content-Length")?.trim()?.toLongOrNull()
+                        else -> null
+                    }
+                    if (response.isSuccessful && ForkDeadLinks.isTooSmall(total)) {
+                        // Some service's courtesy clip (e.g. ElfHosted slate.mp4), not the file.
+                        Log.w(TAG, "PLACEHOLDER ${ForkDeadLinks.TOO_SMALL} bytes=$total host=${response.request.url.host}: link marked dead")
+                        ForkDeadLinks.markDead(rawUrl, url)
+                        forget(url)
+                        return@prewarm ForkDeadLinks.TOO_SMALL
+                    }
                     if (response.isSuccessful && redirected) remember(url, finalUrl)
-                    val total = if (response.code == 206) totalFromContentRange(response.header("Content-Range")) else null
-                    finalUrl to total
+                    finalUrl to total.takeIf { response.code == 206 }
                 }
                 // The tail holds the Matroska index the player reads before the first frame.
                 if (totalLength != null && totalLength >= MIN_TAIL_FILE_BYTES) {
@@ -181,7 +192,7 @@ internal class TailBuffer(val totalLength: Long, private val bytes: ByteArray) {
 }
 
 /**
- * The link redirected to an AIOStreams placeholder video. A FileNotFoundException, so the default
+ * The link led to a placeholder video (AIOStreams clip or a file too small to be the content). A FileNotFoundException, so the default
  * load error policy fails the source at once instead of retrying the same placeholder.
  */
 internal class ForkPlaceholderException(message: String) : java.io.FileNotFoundException(message)
@@ -329,9 +340,29 @@ internal class ForkPrewarmedDataSource(
             runCatching { upstream.close() }
             throw ForkPlaceholderException(ForkDeadLinks.describe(name))
         }
+        if (ForkDeadLinks.isTooSmall(wholeFileLength(dataSpec, length))) {
+            // A courtesy clip from whatever service (ElfHosted slate.mp4...), not the file: same as above.
+            Log.w("ForkPrewarm", "PLACEHOLDER ${ForkDeadLinks.TOO_SMALL} len=$length while opening: link marked dead")
+            ForkDeadLinks.markDead(originalUrl)
+            runCatching { upstream.close() }
+            throw ForkPlaceholderException(ForkDeadLinks.describe(ForkDeadLinks.TOO_SMALL))
+        }
         landedOn?.let { ForkLinkPrewarm.remember(originalUrl, it) }
         logOpen("original", dataSpec, length, startedAt)
         return length
+    }
+
+    /**
+     * Size of the whole file behind an open, or null when unknown: the Content-Range total, else the
+     * opened length when the open asked for the whole file from the start (never a chunk's length).
+     */
+    private fun wholeFileLength(dataSpec: DataSpec, length: Long): Long? {
+        val range = upstream.responseHeaders.entries
+            .firstOrNull { it.key.equals("Content-Range", ignoreCase = true) }
+            ?.value?.firstOrNull()
+        ForkLinkPrewarm.totalFromContentRange(range)?.let { return it }
+        val wholeFileAsked = dataSpec.position == 0L && dataSpec.length == C.LENGTH_UNSET.toLong()
+        return length.takeIf { wholeFileAsked && it != C.LENGTH_UNSET.toLong() }
     }
 
     companion object {
