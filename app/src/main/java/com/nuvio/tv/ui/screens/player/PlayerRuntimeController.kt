@@ -279,6 +279,7 @@ class PlayerRuntimeController(
     internal val sourceFallbackTriedKeys = sourcesTriedBeforePlayback?.keys.orEmpty().toMutableSet()
     internal var sourceFallbackJob: Job? = null
     internal val forkLanguageCheck = ForkLanguageCheckState() // fork
+    internal var forkStatusClearJob: Job? = null // fork
     internal var sourceStartupTimeoutJob: Job? = null
 
     fun getCurrentStreamUrl(): String = currentStreamUrl

@@ -15,7 +15,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * player knows the tracks of a source that auto source selection picked, the file must have an
  * Italian audio track; an anime may instead have Japanese audio with Italian subtitles (embedded or
  * from a subtitle add-on). Otherwise the next matching source plays, up to [MAX_FILES] files in
- * all; when none passes, the first one plays anyway with a notice.
+ * all. Audio with no language is only a "maybe": the search goes on for a declared Italian track,
+ * and when none turns up the first "maybe" plays (else the first file), with a notice. Each step
+ * is shown under the title on the loading screen.
  *
  * Only auto-selected sources are checked: a source the user picked by hand always plays.
  */
@@ -24,12 +26,15 @@ internal class ForkLanguageCheckState {
     var checkedUrl: String? = null
     /** First source that failed the check: played anyway when none passes. */
     var firstFailedUrl: String? = null
+    /** First source whose audio had no language: preferred over [firstFailedUrl] when giving up. */
+    var firstMaybeUrl: String? = null
     var filesFailed = 0
     var gaveUp = false
 
     fun reset() {
         checkedUrl = null
         firstFailedUrl = null
+        firstMaybeUrl = null
         filesFailed = 0
         gaveUp = false
     }
@@ -42,7 +47,7 @@ internal class ForkLanguageCheckState {
 
 /** Pure rules, so they can be unit tested. */
 internal object ForkLanguageRules {
-    enum class Verdict { OK, MISSING, WAIT_FOR_ADDON_SUBTITLES }
+    enum class Verdict { OK, MAYBE, MISSING, WAIT_FOR_ADDON_SUBTITLES }
 
     private val italianCodes = setOf("it", "ita", "italian", "italiano")
     private val japaneseCodes = setOf("ja", "jpn", "jp", "japanese")
@@ -77,17 +82,17 @@ internal object ForkLanguageRules {
         isAnime: Boolean
     ): Verdict {
         if (audio.any { isItalian(it.language, it.name) }) return Verdict.OK
-        // A track with no language could be Italian: such a file is kept, not thrown away.
+        // A track with no language may be Italian or not (seen: English): only a "maybe".
         val unlabelled = audio.any { isUnknown(it.language) && !isJapanese(it.language, it.name) }
-        if (!isAnime) return if (unlabelled) Verdict.OK else Verdict.MISSING
+        if (!isAnime) return if (unlabelled) Verdict.MAYBE else Verdict.MISSING
 
-        // Anime: Japanese (or unlabelled) audio with Italian subtitles is fine too.
-        val japaneseOrUnknown = unlabelled || audio.any { isJapanese(it.language, it.name) }
-        if (!japaneseOrUnknown) return Verdict.MISSING
+        // Anime: Japanese audio with Italian subtitles is fine too; unlabelled audio is a "maybe".
+        val japanese = audio.any { isJapanese(it.language, it.name) }
+        if (!japanese && !unlabelled) return Verdict.MISSING
         val italianSubs = subtitles.any { !it.isForced && isItalian(it.language, it.name) } ||
             addonSubtitleLanguages.any { isItalian(it) }
         return when {
-            italianSubs -> Verdict.OK
+            italianSubs -> if (japanese) Verdict.OK else Verdict.MAYBE
             addonSubtitlesLoading -> Verdict.WAIT_FOR_ADDON_SUBTITLES
             else -> Verdict.MISSING
         }
@@ -162,45 +167,77 @@ private suspend fun PlayerRuntimeController.checkForkLanguage(snapshot: ForkLang
     state.checkedUrl = url
     if (verdict == ForkLanguageRules.Verdict.OK) {
         Log.i(LANG_TAG, "OK anime=$isAnime audio=$audioLangs")
+        setForkStatus(null)
         return
     }
 
+    val maybe = verdict == ForkLanguageRules.Verdict.MAYBE
     if (state.firstFailedUrl == null) state.firstFailedUrl = url
+    if (maybe && state.firstMaybeUrl == null) state.firstMaybeUrl = url
     state.filesFailed++
-    Log.w(LANG_TAG, "MISSING anime=$isAnime audio=$audioLangs file ${state.filesFailed}/${ForkLanguageCheckState.MAX_FILES}")
+    Log.w(
+        LANG_TAG,
+        "${if (maybe) "MAYBE" else "MISSING"} anime=$isAnime audio=$audioLangs " +
+            "file ${state.filesFailed}/${ForkLanguageCheckState.MAX_FILES}"
+    )
     if (state.filesFailed >= ForkLanguageCheckState.MAX_FILES) {
         giveUpForkLanguage()
         return
     }
-    val message = if (isAnime) {
-        "Nessun audio italiano né sottotitoli italiani in questa fonte"
-    } else {
-        "Nessuna traccia audio italiana in questa fonte"
+    val next = state.filesFailed + 1
+    val total = ForkLanguageCheckState.MAX_FILES
+    val reason = when {
+        maybe -> "Audio senza lingua"
+        isAnime -> "Né audio né sottotitoli in italiano"
+        else -> "Niente audio italiano"
     }
+    val status = "$reason · provo un'altra fonte ($next/$total)"
     val started = tryFallbackToNextSourceAfterError(
-        errorMessage = message,
+        errorMessage = status,
         allowAfterFirstFrame = true,
         onExhausted = { giveUpForkLanguage() }
     )
-    if (!started) giveUpForkLanguage()
+    if (started) setForkStatus(status) else giveUpForkLanguage()
 }
 
-/** No source passed: play the first one anyway and say so. */
+/** Text under the title on the loading screen; null gives it back to the player. */
+private fun PlayerRuntimeController.setForkStatus(message: String?) {
+    forkStatusClearJob?.cancel()
+    _uiState.update { it.copy(forkStatusMessage = message) }
+}
+
+/** No source passed: play the first "maybe" (else the first file) and say so. */
 private fun PlayerRuntimeController.giveUpForkLanguage() {
     val state = forkLanguageCheck
     state.gaveUp = true
-    val first = state.firstFailedUrl
-    Log.w(LANG_TAG, "GIVE UP after ${state.filesFailed} files, back to the first one")
-    Toast.makeText(context, "Nessuna fonte con l'italiano: riproduco la prima", Toast.LENGTH_LONG).show()
-    if (first != null && first != currentStreamUrl) {
-        val stream = _uiState.value.sourceAllStreams.firstOrNull { it.getStreamUrl() == first }
+    val target = state.firstMaybeUrl ?: state.firstFailedUrl
+    val message = if (state.firstMaybeUrl != null) {
+        "Nessuna fonte con l'italiano sicuro · riproduco quella con audio senza lingua"
+    } else {
+        "Nessuna fonte con l'italiano · riproduco la prima"
+    }
+    Log.w(LANG_TAG, "GIVE UP after ${state.filesFailed} files, maybe=${state.firstMaybeUrl != null}")
+    if (target != null && target != currentStreamUrl) {
+        val stream = _uiState.value.sourceAllStreams.firstOrNull { it.getStreamUrl() == target }
         if (stream != null) {
             switchToSourceStream(stream)
             autoSelectedSourceUrl = currentStreamUrl
+            setForkStatus(message)
+            clearForkStatusLater()
             return
         }
-        Log.w(LANG_TAG, "first source not in the list any more, staying on the current one")
+        Log.w(LANG_TAG, "source to go back to is not in the list any more, staying on the current one")
     }
-    // The fallback may have shown its loading overlay over the playing file.
+    // Already playing (or nothing to go back to): the loading screen may be gone, so a toast too.
+    setForkStatus(null)
     _uiState.update { it.copy(showLoadingOverlay = false, isBuffering = false) }
+    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+}
+
+private fun PlayerRuntimeController.clearForkStatusLater() {
+    forkStatusClearJob?.cancel()
+    forkStatusClearJob = scope.launch {
+        kotlinx.coroutines.delay(15_000L)
+        _uiState.update { it.copy(forkStatusMessage = null) }
+    }
 }

@@ -91,6 +91,8 @@ data class PlayerUiState(
     val playbackIssueReportsEnabled: Boolean = false,
     val showLoadingOverlay: Boolean = true,
     val loadingMessage: String? = null,
+    /** Fork: language check status, shown under the title instead of [loadingMessage]. */
+    val forkStatusMessage: String? = null,
     val loadingProgress: Float? = null,
     val loadingIssueReportVisible: Boolean = false,
     val loadingIssueElapsedMs: Long = 0L,

@@ -30,9 +30,14 @@ class ForkLanguageRulesTest {
     }
 
     @Test
-    fun `unlabelled audio is given the benefit of the doubt`() {
-        assertEquals(Verdict.OK, verdict(listOf(track("und"))))
-        assertEquals(Verdict.OK, verdict(listOf(track(null), track("en"))))
+    fun `unlabelled audio is only a maybe`() {
+        // Seen 29/11/2026: a single "und" track that was English.
+        assertEquals(Verdict.MAYBE, verdict(listOf(track("und"))))
+        assertEquals(Verdict.MAYBE, verdict(listOf(track(null), track("en"))))
+        assertEquals(Verdict.OK, verdict(listOf(track("und"), track("ita"))))
+        // Anime: unlabelled audio with Italian subtitles is a maybe, without them a miss.
+        assertEquals(Verdict.MAYBE, verdict(listOf(track("und")), addon = listOf("ita"), anime = true))
+        assertEquals(Verdict.MISSING, verdict(listOf(track("und")), anime = true))
     }
 
     @Test
