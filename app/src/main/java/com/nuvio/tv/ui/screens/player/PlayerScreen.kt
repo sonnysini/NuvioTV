@@ -1369,6 +1369,8 @@ fun PlayerScreen(
             )
         }
 
+        // Fork: composable calls stay outside the elvis (a call inside it broke the slot table).
+        val forkFindingSourceText = stringResource(R.string.stream_finding_source)
         LoadingOverlay(
             visible = (uiState.showLoadingOverlay || uiState.showEpisodeAutoPlayLoadingOverlay) &&
                 uiState.error == null && !postPlayRecommendationState.isVisible,
@@ -1376,7 +1378,7 @@ fun PlayerScreen(
             logoUrl = uiState.logo,
             title = uiState.title,
             message = uiState.forkStatusMessage ?: if (uiState.isEpisodeAutoPlaySearching) { // fork
-                stringResource(R.string.stream_finding_source).takeIf { uiState.showPlayerLoadingStatus }
+                forkFindingSourceText.takeIf { uiState.showPlayerLoadingStatus }
             } else {
                 uiState.loadingMessage.takeIf { uiState.showPlayerLoadingStatus || uiState.isTorrentStream }
             },
