@@ -5,7 +5,8 @@ import com.nuvio.tv.domain.model.Stream
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Fork (sonnysini): links that turned out to be an AIOStreams placeholder video.
+ * Fork (sonnysini): links that turned out to be a placeholder video (AIOStreams' own clips, or any
+ * file too small to be a film or an episode, see [MIN_VIDEO_BYTES]).
  *
  * When a debrid link cannot be served (torrent not cached any more, download failed, no matching
  * file, rate limit...) AIOStreams answers with a 307 redirect to a short video under `/static/`
@@ -24,6 +25,20 @@ object ForkDeadLinks {
             "4\\d\\d|5\\d\\d)\\.mp4",
         RegexOption.IGNORE_CASE
     )
+
+    /**
+     * A film or an episode is never this small, while the "courtesy" clips services play instead of
+     * a file they cannot serve are (ElfHosted's slate.mp4 is ~4 MB, AIOStreams' clips less): any
+     * link whose whole file is below this size is treated like a placeholder, whatever the host.
+     */
+    const val MIN_VIDEO_BYTES = 10L * 1024 * 1024
+
+    /** Placeholder name used for a link whose file is below [MIN_VIDEO_BYTES]. */
+    const val TOO_SMALL = "too_small"
+
+    /** True when [totalBytes] (the whole file, null when unknown) is too small to be a film or an episode. */
+    fun isTooSmall(totalBytes: Long?): Boolean =
+        totalBytes != null && totalBytes in 1 until MIN_VIDEO_BYTES
 
     private val dead = ConcurrentHashMap<String, Long>()
 
@@ -65,6 +80,7 @@ object ForkDeadLinks {
         "download_failed" -> "Fonte non disponibile: download fallito sul servizio debrid"
         "no_matching_file" -> "Fonte non disponibile: nessun file corrispondente nel torrent"
         "429" -> "Fonte non disponibile: troppe richieste al servizio debrid (429)"
+        TOO_SMALL -> "Fonte non disponibile: il servizio ha risposto con un video di avviso"
         else -> "Fonte non disponibile (AIOStreams: $name)"
     }
 }

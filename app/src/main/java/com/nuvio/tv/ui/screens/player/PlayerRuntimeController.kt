@@ -286,6 +286,7 @@ class PlayerRuntimeController(
     internal var sourceFallbackAttempts = sourcesTriedBeforePlayback?.attempts ?: 0
     internal val sourceFallbackTriedKeys = sourcesTriedBeforePlayback?.keys.orEmpty().toMutableSet()
     internal var sourceFallbackJob: Job? = null
+    internal val forkLanguageCheck = ForkLanguageCheckState() // fork
     internal var sourceStartupTimeoutJob: Job? = null
 
     fun getCurrentStreamUrl(): String = currentStreamUrl
@@ -883,6 +884,7 @@ class PlayerRuntimeController(
         observeDeviceLocalReleaseDecoderOnBackground()
         observePlayerStatsHud()
         observeStreamDelayTrackSelection()
+        observeForkLanguageCheck() // fork
     }
 
     // The stream delay hint can be scoped to a language: re-apply it whenever the selected tracks change.

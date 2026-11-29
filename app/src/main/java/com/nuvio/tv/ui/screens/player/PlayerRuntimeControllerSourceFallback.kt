@@ -47,6 +47,7 @@ internal fun PlayerRuntimeController.restartSourceFallback(
     autoSelection: SourceFallbackHandoff.TriedSources?
 ) {
     sourceFallbackJob?.cancel()
+    forkLanguageCheck.reset() // fork: a new episode is checked from scratch
     autoSelectedSourceUrl = playbackUrl.takeIf { url ->
         autoSelection != null && url.isNotBlank() && !url.startsWith("torrent://")
     }
@@ -75,10 +76,16 @@ internal fun PlayerRuntimeController.showErrorUnlessSourceFallback(errorMessage:
  *
  * Returns `true` when a fallback was started and the error must not be shown yet.
  */
-internal fun PlayerRuntimeController.tryFallbackToNextSourceAfterError(errorMessage: String): Boolean {
+internal fun PlayerRuntimeController.tryFallbackToNextSourceAfterError(
+    errorMessage: String,
+    // Fork: the Italian audio check runs once the tracks are known, maybe after the first frame.
+    allowAfterFirstFrame: Boolean = false,
+    // Fork: called instead of showing [errorMessage] when no further source plays.
+    onExhausted: (() -> Unit)? = null
+): Boolean {
     if (sourceFallbackJob?.isActive == true) return true
     if (!streamAutoPlayFallbackActive || autoSwitchInternalPlayerOnErrorEnabled) return false
-    if (hasRenderedFirstFrame && !tunneledFirstFrameAssumed) return false
+    if (hasRenderedFirstFrame && !tunneledFirstFrameAssumed && !allowAfterFirstFrame) return false
     val failedUrl = currentStreamUrl
     if (failedUrl.isBlank() || failedUrl != autoSelectedSourceUrl) return false
     if (sourceFallbackAttempts >= streamAutoPlayFallbackMaxSources) {
@@ -141,6 +148,10 @@ internal fun PlayerRuntimeController.tryFallbackToNextSourceAfterError(errorMess
             return@launch
         }
 
+        if (onExhausted != null) {
+            onExhausted()
+            return@launch
+        }
         // The last source that failed may have been saved for reuse.
         streamCacheKey?.let { streamLinkCacheDataStore.remove(it) }
         _uiState.update {
