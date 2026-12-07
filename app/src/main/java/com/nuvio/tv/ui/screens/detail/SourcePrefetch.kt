@@ -81,6 +81,8 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.nuvio.tv.core.player.AutoPlayPriority
 import com.nuvio.tv.core.player.StreamAutoPlaySelector
+import com.nuvio.tv.ui.screens.player.nextSourceFallbackCandidate
+import com.nuvio.tv.ui.screens.player.sourceFallbackKey
 import com.nuvio.tv.core.streams.StreamBadgePresentation
 import com.nuvio.tv.data.local.BingeGroupCacheDataStore
 import com.nuvio.tv.data.local.PlayerSettingsDataStore
@@ -169,6 +171,9 @@ class SourcePrefetchViewModel @Inject constructor(
     private var pendingReady: SourcePrefetchState.Ready? = null
     private var prewarmDone = false
     private var startedAtMs = 0L
+    // The link the check stands for, left out of the backup sources.
+    private var pickedUrl: String? = null
+    private var pickedStream: Stream? = null
 
     fun start(type: String, videoId: String, contentId: String, season: Int?, episode: Int?) {
         val next = PrefetchTarget(type, videoId, contentId, season, episode)
@@ -180,6 +185,8 @@ class SourcePrefetchViewModel @Inject constructor(
         prewarmJob?.cancel()
         pendingReady = null
         prewarmDone = false
+        pickedUrl = null
+        pickedStream = null
         startedAtMs = android.os.SystemClock.elapsedRealtime()
         previous?.let { cancelSearch(it, previousBingeGroup) }
         _state.value = SourcePrefetchState.Hidden
@@ -273,7 +280,7 @@ class SourcePrefetchViewModel @Inject constructor(
                     fileSizeBytes = badged.behaviorHints?.videoSize,
                     showFileSizeBadge = showFileSize
                 ),
-                url = stream.getStreamUrl(),
+                url = stream.getStreamUrl().also { pickedStream = stream },
                 headers = stream.behaviorHints?.proxyHeaders?.request
             )
             shown = true
@@ -298,8 +305,8 @@ class SourcePrefetchViewModel @Inject constructor(
                     show(match)
                 }
             }
-            if (shown) return@collect
             lastGroups = result.data
+            if (shown) return@collect
             val responded = result.data.mapTo(hashSetOf()) { it.addonName }
             val pending = expectedSources - responded
             if (AutoPlayPriority.isActive) {
@@ -317,6 +324,53 @@ class SourcePrefetchViewModel @Inject constructor(
             val finalPick = pick(lastGroups)
             if (finalPick != null) show(finalPick) else _state.value = SourcePrefetchState.NotFound
         }
+        // Once the first link is prepared, check the next ones the player fallback would try.
+        if (settings.streamAutoPlayFallbackActive && lastGroups.isNotEmpty()) {
+            prewarmJob?.join()
+            if (!prewarmDone) return
+            val ordered = StreamAutoPlaySelector.orderAddonStreams(lastGroups, installedAddonOrder, preferredServerNames)
+            prewarmBackups(ordered.flatMap { it.streams }, settings, installedAddonOrder.toSet())
+        }
+    }
+
+    /**
+     * Resolves and checks (1 byte, no tail) the next [BACKUP_SOURCES] sources in the order the
+     * player fallback picks them, one at a time. Placeholders and courtesy clips are marked dead so
+     * the fallback skips them; live links are remembered resolved, so a fallback opens them at once.
+     */
+    private suspend fun prewarmBackups(
+        streams: List<Stream>,
+        settings: com.nuvio.tv.data.local.PlayerSettings,
+        installedAddonNames: Set<String>
+    ) {
+        val primary = pickedStream?.takeIf { it.getStreamUrl() == pickedUrl }
+        val tried = mutableSetOf<String>()
+        pickedUrl?.let { tried += "url:$it" }
+        primary?.let { tried += it.sourceFallbackKey() }
+        val wanted = minOf(BACKUP_SOURCES, settings.streamAutoPlayFallbackMaxSources)
+        var alive = 0
+        var checked = 0
+        while (alive < wanted && checked < BACKUP_MAX_CHECKS) {
+            val next = nextSourceFallbackCandidate(
+                streams = streams,
+                settings = settings,
+                installedAddonNames = installedAddonNames,
+                triedKeys = tried,
+                failedAddonName = primary?.addonName,
+                failedInfoHash = primary?.getEffectiveInfoHash()
+            ) ?: break
+            tried += next.sourceFallbackKey()
+            checked++
+            val url = next.getStreamUrl()
+            if (url.isNullOrBlank()) continue
+            val placeholder = withTimeoutOrNull(PREWARM_TIMEOUT_MS) {
+                com.nuvio.tv.ui.screens.player.ForkLinkPrewarm.prewarm(
+                    url, next.behaviorHints?.proxyHeaders?.request, withTail = false
+                )
+            }
+            android.util.Log.i("ForkPrewarm", "BACKUP #$checked ${next.addonName} dead=$placeholder")
+            if (placeholder == null) alive++
+        }
     }
 
     /**
@@ -332,6 +386,7 @@ class SourcePrefetchViewModel @Inject constructor(
         }
         pendingReady = ready
         if (prewarmJob?.isActive == true) return
+        pickedUrl = url
         if (url.isNullOrBlank()) {
             prewarmDone = true
             _state.value = ready
@@ -409,6 +464,9 @@ private const val COLLAPSE_MS = 350
 private const val FLY_MS = 600
 private const val NOT_FOUND_HOLD_MS = 3000L
 private const val PREWARM_DWELL_MS = 1500L
+/** Backup sources checked after the first one; more checks when some turn out dead. */
+private const val BACKUP_SOURCES = 2
+private const val BACKUP_MAX_CHECKS = 4
 private const val PREWARM_TIMEOUT_MS = 10_000L
 
 private enum class Phase { Card, Collapse, Fly, Landed, Gone }
