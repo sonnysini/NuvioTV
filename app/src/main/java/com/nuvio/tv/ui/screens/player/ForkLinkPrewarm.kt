@@ -72,11 +72,13 @@ internal object ForkLinkPrewarm {
      * Follows the link's redirects with the player's own client; never throws. Returns the
      * AIOStreams placeholder name ("downloading", ...) when the link ends on one: the link is then
      * marked dead (see [ForkDeadLinks]) and nothing is kept for it.
+     * [withTail] false = only resolve and check the link (backup sources): no tail in memory.
      */
-    suspend fun prewarm(rawUrl: String, rawHeaders: Map<String, String>?): String? {
+    suspend fun prewarm(rawUrl: String, rawHeaders: Map<String, String>?, withTail: Boolean = true): String? {
         val request = PlayerMediaSourceFactory.normalizePlaybackRequest(rawUrl, rawHeaders)
         val url = request.url
         if (!isPrewarmable(url) || tails.containsKey(url)) return null
+        if (!withTail && resolvedFor(url) != null) return null
         val startedAt = SystemClock.elapsedRealtime()
         return try {
             runInterruptible(Dispatchers.IO) prewarm@{
@@ -117,7 +119,7 @@ internal object ForkLinkPrewarm {
                     finalUrl to total.takeIf { response.code == 206 }
                 }
                 // The tail holds the Matroska index the player reads before the first frame.
-                if (totalLength != null && totalLength >= MIN_TAIL_FILE_BYTES) {
+                if (withTail && totalLength != null && totalLength >= MIN_TAIL_FILE_BYTES) {
                     val tailStartedAt = SystemClock.elapsedRealtime()
                     val start = totalLength - TAIL_BYTES
                     val tailCall = call.newBuilder()
