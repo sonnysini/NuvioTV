@@ -193,6 +193,7 @@ internal fun StreamItem(
                                 )
                             }
                         }
+                        com.nuvio.tv.ui.components.ForkPreparedPill(stream) // fork
                     }
                 }
 
