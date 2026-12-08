@@ -347,7 +347,8 @@ class SourcePrefetchViewModel @Inject constructor(
         val tried = mutableSetOf<String>()
         pickedUrl?.let { tried += "url:$it" }
         primary?.let { tried += it.sourceFallbackKey() }
-        val wanted = minOf(BACKUP_SOURCES, settings.streamAutoPlayFallbackMaxSources)
+        // Not capped by the fallback count: the ready links also serve a manual source switch.
+        val wanted = BACKUP_SOURCES
         var alive = 0
         var checked = 0
         while (alive < wanted && checked < BACKUP_MAX_CHECKS) {
@@ -465,8 +466,8 @@ private const val FLY_MS = 600
 private const val NOT_FOUND_HOLD_MS = 3000L
 private const val PREWARM_DWELL_MS = 1500L
 /** Backup sources checked after the first one; more checks when some turn out dead. */
-private const val BACKUP_SOURCES = 2
-private const val BACKUP_MAX_CHECKS = 4
+private const val BACKUP_SOURCES = 4
+private const val BACKUP_MAX_CHECKS = 8
 private const val PREWARM_TIMEOUT_MS = 10_000L
 
 private enum class Phase { Card, Collapse, Fly, Landed, Gone }
