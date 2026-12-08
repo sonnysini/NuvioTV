@@ -39,6 +39,27 @@ internal object ForkLinkPrewarm {
     private val entries = ConcurrentHashMap<String, Entry>()
     private val tails = ConcurrentHashMap<String, TailBuffer>()
 
+    // Links checked alive (prewarmed or opened), for the "Pronta" pill on the source lists.
+    private val readyAt = ConcurrentHashMap<String, Long>()
+    private val _readyUrls = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
+    val readyUrls: kotlinx.coroutines.flow.StateFlow<Set<String>> = _readyUrls
+
+    private fun publishReady() {
+        _readyUrls.value = readyAt.keys.toSet()
+    }
+
+    fun markReady(url: String) {
+        if (readyAt.size >= MAX_ENTRIES) readyAt.clear()
+        readyAt[url] = SystemClock.elapsedRealtime()
+        publishReady()
+    }
+
+    /** True while [url] (normalized) is known alive: 20 minutes, or as long as its tail is kept. */
+    fun isReady(url: String): Boolean {
+        val at = readyAt[url] ?: return false
+        return tails.containsKey(url) || SystemClock.elapsedRealtime() - at <= TTL_MS
+    }
+
     fun tailFor(url: String): TailBuffer? = tails[url]
 
     private fun keepTail(url: String, tail: TailBuffer) {
@@ -66,6 +87,7 @@ internal object ForkLinkPrewarm {
 
     fun forget(url: String) {
         entries.remove(url)
+        if (readyAt.remove(url) != null) publishReady()
     }
 
     /**
@@ -116,6 +138,7 @@ internal object ForkLinkPrewarm {
                         return@prewarm ForkDeadLinks.TOO_SMALL
                     }
                     if (response.isSuccessful && redirected) remember(url, finalUrl)
+                    if (response.isSuccessful) markReady(url)
                     finalUrl to total.takeIf { response.code == 206 }
                 }
                 // The tail holds the Matroska index the player reads before the first frame.
@@ -339,6 +362,7 @@ internal class ForkPrewarmedDataSource(
             // "fallback to next source" can take over, and keep autoplay away from it.
             Log.w("ForkPrewarm", "PLACEHOLDER $name while opening: link marked dead")
             ForkDeadLinks.markDead(originalUrl)
+            ForkLinkPrewarm.forget(originalUrl)
             runCatching { upstream.close() }
             throw ForkPlaceholderException(ForkDeadLinks.describe(name))
         }
@@ -346,10 +370,12 @@ internal class ForkPrewarmedDataSource(
             // A courtesy clip from whatever service (ElfHosted slate.mp4...), not the file: same as above.
             Log.w("ForkPrewarm", "PLACEHOLDER ${ForkDeadLinks.TOO_SMALL} len=$length while opening: link marked dead")
             ForkDeadLinks.markDead(originalUrl)
+            ForkLinkPrewarm.forget(originalUrl)
             runCatching { upstream.close() }
             throw ForkPlaceholderException(ForkDeadLinks.describe(ForkDeadLinks.TOO_SMALL))
         }
         landedOn?.let { ForkLinkPrewarm.remember(originalUrl, it) }
+        ForkLinkPrewarm.markReady(originalUrl)
         logOpen("original", dataSpec, length, startedAt)
         return length
     }
