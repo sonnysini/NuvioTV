@@ -1529,6 +1529,7 @@ private fun StreamCard(
                             maxLines = 1
                         )
                     }
+                    com.nuvio.tv.ui.components.ForkPreparedPill(stream) // fork
                 }
 
                 streamDescription?.let { description ->
