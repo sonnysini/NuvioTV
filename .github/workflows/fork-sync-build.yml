@@ -2,7 +2,7 @@ name: Fork sync + build
 
 # Personal fork of NuvioTV. Every day: take the newest official release tag,
 # replay the fork commits (branch FEATURE_BRANCH) on top of it, build a signed APK
-# and publish it as release "<upstream-tag>+sonny". If the patch no longer applies
+# and publish it as release "<upstream-tag>.<run>+sonny" (see "Find newest upstream release"). If the patch no longer applies
 # the job fails (GitHub sends the failure e-mail) and nothing is published.
 
 on:
@@ -49,16 +49,29 @@ jobs:
                    tag --sort=-v:refname \
                  | grep -E '^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$' | head -1)"
           [ -n "$tag" ] || { echo "No upstream tag found" >&2; exit 1; }
-          fork_tag="${tag}+sonny"
+          # Every build gets its own version so the in-app updater (semver on the
+          # release tag vs BuildConfig.VERSION_NAME, "+sonny" is ignored) always sees it:
+          #   1.2.0-beta.5 -> 1.2.0-beta.5.<run>   (> beta.5, < beta.6)
+          #   1.2.0        -> 1.2.0-sonny.<run>    (> 1.2.0-rc.*, < 1.2.1-*)
+          case "$tag" in
+            *-*) version_name="${tag}.${GITHUB_RUN_NUMBER}" ;;
+            *)   version_name="${tag}-sonny.${GITHUB_RUN_NUMBER}" ;;
+          esac
+          fork_tag="${version_name}+sonny"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "fork_tag=$fork_tag" >> "$GITHUB_OUTPUT"
-          case "$tag" in *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT";; *) echo "prerelease=false" >> "$GITHUB_OUTPUT";; esac
-          if gh release view "$fork_tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          echo "version_name=$version_name" >> "$GITHUB_OUTPUT"
+          # Fork builds are always published as GitHub pre-releases (devices use the BETA channel).
+          echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          tag_re="${tag//./\\.}"
+          old_tags="$(gh release list -R "$GITHUB_REPOSITORY" -L 100 --json tagName --jq '.[].tagName' \
+                      | grep -E "^${tag_re}(\.[0-9]+|-sonny\.[0-9]+)?\+sonny$" | tr '\n' ' ' || true)"
+          echo "old_tags=$old_tags" >> "$GITHUB_OUTPUT"
+          if [ -n "${old_tags// /}" ]; then
             if [ "${{ inputs.force }}" = "true" ]; then
-              gh release delete "$fork_tag" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag
               echo "skip=false" >> "$GITHUB_OUTPUT"
             else
-              echo "Release $fork_tag already exists, nothing to do."
+              echo "Release(s) for $tag already exist ($old_tags), nothing to do."
               echo "skip=true" >> "$GITHUB_OUTPUT"
             fi
           else
@@ -89,11 +102,15 @@ jobs:
           git format-patch --stdout "$TAG"..HEAD > fork.patch
           echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - name: Fork identity (package, name, updater)
+      - name: Fork identity (package, name, version, updater)
         if: steps.up.outputs.skip != 'true'
+        env:
+          FORK_VERSION_NAME: ${{ steps.up.outputs.version_name }}
         run: |
           sed -i -E 's/applicationId = "com\.nuvio\.tv"/applicationId = "'"$FORK_APPLICATION_ID"'"/' app/build.gradle.kts
           grep -q "applicationId = \"$FORK_APPLICATION_ID\"" app/build.gradle.kts
+          sed -i -E 's/versionName = "[^"]*"/versionName = "'"$FORK_VERSION_NAME"'"/' app/build.gradle.kts
+          grep -q "versionName = \"$FORK_VERSION_NAME\"" app/build.gradle.kts
           sed -i -E 's#<string name="app_name">[^<]*</string>#<string name="app_name">'"$FORK_APP_NAME"'</string>#' app/src/main/res/values/strings.xml
           # In-app updater reads releases from this fork instead of the official repo.
           sed -i -E 's/"GITHUB_OWNER", "\\"NuvioMedia\\""/"GITHUB_OWNER", "\\"sonnysini\\""/' app/build.gradle.kts
@@ -158,6 +175,7 @@ jobs:
         env:
           TAG: ${{ steps.up.outputs.tag }}
           FORK_TAG: ${{ steps.up.outputs.fork_tag }}
+          OLD_TAGS: ${{ steps.up.outputs.old_tags }}
           PRERELEASE: ${{ steps.up.outputs.prerelease }}
           HEAD_SHA: ${{ steps.rebase.outputs.head }}
         run: |
@@ -174,3 +192,8 @@ jobs:
           args=("$FORK_TAG" --target fork-ci --title "NuvioTV $FORK_TAG" --notes-file notes.md)
           [ "$PRERELEASE" = "true" ] && args+=(--prerelease) || args+=(--latest)
           gh release create -R "$GITHUB_REPOSITORY" "${args[@]}" "${apks[@]}" fork.patch
+          # Older builds of the same upstream tag are superseded: remove them.
+          for old in $OLD_TAGS; do
+            [ "$old" = "$FORK_TAG" ] && continue
+            gh release delete "$old" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag || echo "::warning::could not delete $old"
+          done
