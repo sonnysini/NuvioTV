@@ -62,8 +62,15 @@ internal object ForkLinkPrewarm {
 
     fun tailFor(url: String): TailBuffer? = tails[url]
 
+    // The url the player opened last: its tail stays while the next episode gets prepared.
+    @Volatile private var playingUrl: String? = null
+
+    fun markPlaying(url: String) {
+        playingUrl = url
+    }
+
     private fun keepTail(url: String, tail: TailBuffer) {
-        if (tails.size >= MAX_TAILS) tails.keys.filter { it != url }.forEach { tails.remove(it) }
+        if (tails.size >= MAX_TAILS) tails.keys.filter { it != url && it != playingUrl }.forEach { tails.remove(it) }
         tails[url] = tail
     }
 
@@ -331,6 +338,7 @@ internal class ForkPrewarmedDataSource(
         if (dataSpec.uri.toString() != originalUrl) {
             return upstream.open(dataSpec).also { logOpen("other", dataSpec, it, startedAt) }
         }
+        ForkLinkPrewarm.markPlaying(originalUrl)
         ForkLinkPrewarm.tailFor(originalUrl)
             ?.takeIf { it.covers(dataSpec.position, dataSpec.length) }
             ?.let { t ->
