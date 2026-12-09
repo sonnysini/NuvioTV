@@ -2042,6 +2042,7 @@ internal fun PlayerRuntimeController.preloadNextEpisodeSources() {
         // The plugin-only modes continue a plugin series. After an addon stream they would
         // narrow the search and keep it from being reused by the episode picker.
         val continuingPlugin = scraperIdFromPluginBingeGroup(currentStreamBingeGroup) != null
+        var forkNextData: List<AddonStreams>? = null // fork
         streamRepository.getStreamsFromAllAddons(
             type = type,
             videoId = nextVideo.id,
@@ -2051,7 +2052,10 @@ internal fun PlayerRuntimeController.preloadNextEpisodeSources() {
             preferredPluginOnly = continuingPlugin,
             continuePluginOnly = continuingPlugin,
             contentId = contentId
-        ).collect { /* results cached by StreamSearchSessionCache */ }
+        ).collect { /* results cached by StreamSearchSessionCache */
+            if (it is NetworkResult.Success) forkNextData = it.data // fork
+        }
+        forkPrewarmNextEpisode(nextVideo, forkNextData) // fork
     }
 }
 
