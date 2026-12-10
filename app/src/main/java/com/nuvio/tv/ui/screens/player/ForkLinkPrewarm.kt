@@ -31,6 +31,10 @@ internal object ForkLinkPrewarm {
     private const val MAX_ENTRIES = 32
     /** Covers the Matroska Cues of big remuxes (seen up to 3.6 MB) and an MP4 moov at the end. */
     internal const val TAIL_BYTES = 6 * 1024 * 1024
+    /** Detail page: up to this much when the file header says the index is bigger (seen 18.7 MB). */
+    internal const val MAX_TAIL_BYTES = 20 * 1024 * 1024
+    // First bytes read with the redirect check: enough for the EBML header + SeekHead.
+    private const val HEAD_BYTES = 64 * 1024
     private const val MIN_TAIL_FILE_BYTES = 64L * 1024 * 1024
     /** Detail page + the Continue Watching titles prepared on app start. */
     private const val MAX_TAILS = 4
@@ -112,8 +116,14 @@ internal object ForkLinkPrewarm {
      * AIOStreams placeholder name ("downloading", ...) when the link ends on one: the link is then
      * marked dead (see [ForkDeadLinks]) and nothing is kept for it.
      * [withTail] false = only resolve and check the link (backup sources): no tail in memory.
+     * [maxTailBytes]: the tail grows up to this when the Matroska index is bigger than [TAIL_BYTES].
      */
-    suspend fun prewarm(rawUrl: String, rawHeaders: Map<String, String>?, withTail: Boolean = true): String? {
+    suspend fun prewarm(
+        rawUrl: String,
+        rawHeaders: Map<String, String>?,
+        withTail: Boolean = true,
+        maxTailBytes: Int = TAIL_BYTES,
+    ): String? {
         val request = PlayerMediaSourceFactory.normalizePlaybackRequest(rawUrl, rawHeaders)
         val url = request.url
         if (!isPrewarmable(url) || tails.containsKey(url)) return null
@@ -122,11 +132,12 @@ internal object ForkLinkPrewarm {
         return try {
             runInterruptible(Dispatchers.IO) prewarm@{
                 val client = PlayerPlaybackNetworking.createHttpClient(request.headers)
-                val call = Request.Builder().url(url).header("Range", "bytes=0-0").apply {
+                val call = Request.Builder().url(url).header("Range", "bytes=0-${HEAD_BYTES - 1}").apply {
                     if (request.headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
                         header("User-Agent", PlayerMediaSourceFactory.DEFAULT_USER_AGENT)
                     }
                 }.build()
+                var head: ByteArray? = null
                 val (finalUrl, totalLength) = client.newCall(call).execute().use { response ->
                     val finalUrl = response.request.url.toString()
                     val redirected = canonical(finalUrl) != canonical(url)
@@ -156,12 +167,15 @@ internal object ForkLinkPrewarm {
                     }
                     if (response.isSuccessful && redirected) remember(url, finalUrl)
                     if (response.isSuccessful) markReady(url)
+                    // Never read a 200 body: that would be the whole file.
+                    if (withTail && response.code == 206) head = response.peekBody(HEAD_BYTES.toLong()).bytes()
                     finalUrl to total.takeIf { response.code == 206 }
                 }
                 // The tail holds the Matroska index the player reads before the first frame.
                 if (withTail && totalLength != null && totalLength >= MIN_TAIL_FILE_BYTES) {
                     val tailStartedAt = SystemClock.elapsedRealtime()
-                    val start = totalLength - TAIL_BYTES
+                    val tailBytes = tailSize(head, totalLength, maxTailBytes)
+                    val start = totalLength - tailBytes
                     val tailCall = call.newBuilder()
                         .url(finalUrl)
                         .header("Range", "bytes=$start-${totalLength - 1}")
@@ -172,12 +186,12 @@ internal object ForkLinkPrewarm {
                             range?.startsWith("bytes $start-") == true &&
                             totalFromContentRange(range) == totalLength
                         ) response.body?.bytes() else null
-                        if (bytes != null && bytes.size == TAIL_BYTES) {
+                        if (bytes != null && bytes.size == tailBytes) {
                             keepTail(url, TailBuffer(totalLength, bytes))
                         }
                         Log.i(
                             TAG,
-                            "TAIL code=${response.code} kept=${bytes?.size == TAIL_BYTES} " +
+                            "TAIL code=${response.code} kept=${bytes?.size == tailBytes} bytes=$tailBytes " +
                                 "ms=${SystemClock.elapsedRealtime() - tailStartedAt}"
                         )
                     }
@@ -189,6 +203,16 @@ internal object ForkLinkPrewarm {
             Log.w(TAG, "PREWARM failed after ${SystemClock.elapsedRealtime() - startedAt}ms: ${e.javaClass.simpleName}")
             null
         }
+    }
+
+    /**
+     * [TAIL_BYTES], or the whole index (Matroska Cues, MP4 moov) when the header says it starts earlier and it fits
+     * in [maxTailBytes]. An index bigger than that keeps the fixed tail (the player reads it itself).
+     */
+    internal fun tailSize(head: ByteArray?, totalLength: Long, maxTailBytes: Int): Int {
+        val cues = head?.let { ForkStreamIndex.indexPosition(it) } ?: return TAIL_BYTES
+        val needed = totalLength - cues
+        return if (needed in (TAIL_BYTES + 1)..maxTailBytes.toLong()) needed.toInt() else TAIL_BYTES
     }
 
     private fun isPrewarmable(url: String): Boolean {
