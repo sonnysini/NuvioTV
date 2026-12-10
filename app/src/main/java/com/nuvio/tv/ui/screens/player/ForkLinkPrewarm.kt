@@ -32,7 +32,8 @@ internal object ForkLinkPrewarm {
     /** Covers the Matroska Cues of big remuxes (seen up to 3.6 MB) and an MP4 moov at the end. */
     internal const val TAIL_BYTES = 6 * 1024 * 1024
     private const val MIN_TAIL_FILE_BYTES = 64L * 1024 * 1024
-    private const val MAX_TAILS = 2
+    /** Detail page + the Continue Watching titles prepared on app start. */
+    private const val MAX_TAILS = 4
 
     private data class Entry(val resolvedUrl: String, val atMs: Long)
 
@@ -69,9 +70,18 @@ internal object ForkLinkPrewarm {
         playingUrl = url
     }
 
+    // Oldest tail first: a full set drops only the oldest one, never the playing one.
+    private val tailOrder = java.util.concurrent.ConcurrentLinkedQueue<String>()
+
     private fun keepTail(url: String, tail: TailBuffer) {
-        if (tails.size >= MAX_TAILS) tails.keys.filter { it != url && it != playingUrl }.forEach { tails.remove(it) }
+        tailOrder.remove(url)
+        while (tails.size >= MAX_TAILS) {
+            val oldest = tailOrder.firstOrNull { it != playingUrl } ?: break
+            tailOrder.remove(oldest)
+            tails.remove(oldest)
+        }
         tails[url] = tail
+        tailOrder.add(url)
     }
 
     fun resolvedFor(url: String): String? {
