@@ -88,6 +88,7 @@ class ForkContinueWatchingPrewarmViewModel @Inject constructor(
                     bingeGroupCacheDataStore, streamBadgePresentation, streamBadgeSettingsDataStore, serverStreams
                 )
                 page.backupSources = BACKUP_SOURCES
+                page.maxTailBytes = com.nuvio.tv.ui.screens.player.ForkLinkPrewarm.TAIL_BYTES
                 page.start(t.type, t.videoId, t.contentId, t.season, t.episode)
                 val end = withTimeoutOrNull(TITLE_TIMEOUT_MS) {
                     page.state.first { it is SourcePrefetchState.Ready || it is SourcePrefetchState.NotFound }
