@@ -176,6 +176,8 @@ class SourcePrefetchViewModel @Inject constructor(
     private var pickedStream: Stream? = null
     /** Backup sources checked after the first one (the home Continue Watching prefetch asks for fewer). */
     var backupSources: Int = BACKUP_SOURCES
+    /** Fork: room for a big Matroska index on the detail page; Continue Watching keeps the fixed tail. */
+    var maxTailBytes: Int = com.nuvio.tv.ui.screens.player.ForkLinkPrewarm.MAX_TAIL_BYTES
 
     fun start(type: String, videoId: String, contentId: String, season: Int?, episode: Int?) {
         val next = PrefetchTarget(type, videoId, contentId, season, episode)
@@ -400,7 +402,7 @@ class SourcePrefetchViewModel @Inject constructor(
             val waited = android.os.SystemClock.elapsedRealtime() - startedAtMs
             if (waited < PREWARM_DWELL_MS) delay(PREWARM_DWELL_MS - waited)
             val placeholder = withTimeoutOrNull(PREWARM_TIMEOUT_MS) {
-                com.nuvio.tv.ui.screens.player.ForkLinkPrewarm.prewarm(url, headers)
+                com.nuvio.tv.ui.screens.player.ForkLinkPrewarm.prewarm(url, headers, maxTailBytes = maxTailBytes)
             }
             if (placeholder != null) {
                 // AIOStreams placeholder video (torrent not ready...): the link is now marked dead,
