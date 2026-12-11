@@ -36,6 +36,10 @@ object ForkDeviceVideoCaps {
         return uhdTag.containsMatchIn(text)
     }
 
+    /** True when the texts describe a 4K file and this device cannot decode 4K (e.g. a kept "last link"). */
+    fun isUndecodableUhd(vararg texts: String?): Boolean =
+        !canDecodeUhd() && uhdTag.containsMatchIn(texts.filterNotNull().joinToString(" "))
+
     /** Drops 4K streams when this device cannot decode them, unless that would leave nothing. */
     fun filterDecodable(streams: List<Stream>): List<Stream> {
         if (streams.isEmpty() || canDecodeUhd()) return streams
