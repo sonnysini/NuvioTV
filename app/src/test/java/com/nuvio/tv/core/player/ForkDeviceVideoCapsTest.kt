@@ -46,6 +46,15 @@ class ForkDeviceVideoCapsTest {
     }
 
     @Test
+    fun `a kept 4K last link is not reused on a 1080p device`() {
+        ForkDeviceVideoCaps.canDecodeUhdOverride = false
+        assertTrue(ForkDeviceVideoCaps.isUndecodableUhd("AIO Casa 4K", null, "Remux HDR"))
+        assertFalse(ForkDeviceVideoCaps.isUndecodableUhd("AIO Casa 1080p", "Home.Alone.1080p.mkv", null))
+        ForkDeviceVideoCaps.canDecodeUhdOverride = true
+        assertFalse(ForkDeviceVideoCaps.isUndecodableUhd("AIO Casa 4K", null, null))
+    }
+
+    @Test
     fun `when only 4K exists the list is left untouched`() {
         ForkDeviceVideoCaps.canDecodeUhdOverride = false
         val uhd = stream(name = "AIO 4K", url = "https://x/uhd.mkv")
