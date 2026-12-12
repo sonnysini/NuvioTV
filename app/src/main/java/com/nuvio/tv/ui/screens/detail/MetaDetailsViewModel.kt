@@ -871,6 +871,7 @@ class MetaDetailsViewModel @Inject constructor(
 
     private fun loadMeta() {
         viewModelScope.launch {
+            ForkTiming.reset("META start $itemType $itemId")
             cancelCommentsRequests()
             val mdbListSettings = mdbListSettingsDataStore.settings.first()
             mdbListSettingsAtLoad = mdbListSettings
@@ -915,6 +916,7 @@ class MetaDetailsViewModel @Inject constructor(
                 _effectiveContentId.value = metaLookupId
             }
             val preferExternal = layoutPreferenceDataStore.preferExternalMetaAddonDetail.first()
+            ForkTiming.mark("META lookupId=$metaLookupId preferExternal=$preferExternal")
 
             if (preferExternal) {
                 // 1) Try meta addons first
@@ -1146,8 +1148,10 @@ class MetaDetailsViewModel @Inject constructor(
     }
 
     private suspend fun applyMetaWithEnrichment(meta: Meta) {
+        ForkTiming.mark("META addon answered")
         if (!isServerItem) loadMoreLikeThisAsync(meta)
         val enriched = if (isServerItem) meta else enrichMeta(meta)
+        ForkTiming.mark("META enriched (TMDB)")
 
         syncEffectiveContentId(enriched)
         val cachedNextToWatch = metaDetailsSessionState.getNextToWatch(
@@ -1167,6 +1171,7 @@ class MetaDetailsViewModel @Inject constructor(
             initialNextToWatch = cachedNextToWatch,
             cachedMdbListRatings = cachedMdbListRatings
         )
+        ForkTiming.mark("META applied")
 
         val contentId = _effectiveContentId.value
 
