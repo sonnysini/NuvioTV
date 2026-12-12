@@ -170,7 +170,6 @@ class SourcePrefetchViewModel @Inject constructor(
     // The check only appears once the picked link is also resolved and its tail prefetched.
     private var pendingReady: SourcePrefetchState.Ready? = null
     private var prewarmDone = false
-    private var startedAtMs = 0L
     // The link the check stands for, left out of the backup sources.
     private var pickedUrl: String? = null
     private var pickedStream: Stream? = null
@@ -191,7 +190,6 @@ class SourcePrefetchViewModel @Inject constructor(
         prewarmDone = false
         pickedUrl = null
         pickedStream = null
-        startedAtMs = android.os.SystemClock.elapsedRealtime()
         previous?.let { cancelSearch(it, previousBingeGroup) }
         _state.value = SourcePrefetchState.Hidden
         job = viewModelScope.launch { run(next) }
@@ -381,7 +379,7 @@ class SourcePrefetchViewModel @Inject constructor(
     /**
      * Shows [ready] once the first link is prepared for the player (see ForkLinkPrewarm): resolved
      * and its tail prefetched. Until then the card says "Preparo il flusso…". The preparation
-     * waits for a short dwell on the page, so scrolling through pages resolves nothing. A later
+     * starts as soon as the source is picked. A later
      * Ready (the cached link getting its badges) only replaces the pending one.
      */
     private fun publishReady(ready: SourcePrefetchState.Ready, url: String?, headers: Map<String, String>?) {
@@ -399,8 +397,6 @@ class SourcePrefetchViewModel @Inject constructor(
         }
         _state.value = SourcePrefetchState.Searching(level = null, preparing = true)
         prewarmJob = viewModelScope.launch {
-            val waited = android.os.SystemClock.elapsedRealtime() - startedAtMs
-            if (waited < PREWARM_DWELL_MS) delay(PREWARM_DWELL_MS - waited)
             val placeholder = withTimeoutOrNull(PREWARM_TIMEOUT_MS) {
                 com.nuvio.tv.ui.screens.player.ForkLinkPrewarm.prewarm(url, headers, maxTailBytes = maxTailBytes)
             }
@@ -468,7 +464,6 @@ private const val READY_HOLD_MS = 2500L
 private const val COLLAPSE_MS = 350
 private const val FLY_MS = 600
 private const val NOT_FOUND_HOLD_MS = 3000L
-private const val PREWARM_DWELL_MS = 1500L
 /** Backup sources checked after the first one; up to twice as many checks when some turn out dead. */
 private const val BACKUP_SOURCES = 4
 private const val PREWARM_TIMEOUT_MS = 10_000L
