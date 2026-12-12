@@ -16,6 +16,87 @@ internal object ForkStreamIndex {
     private const val ID_SEEK_ID = 0x53ABL
     private const val ID_SEEK_POSITION = 0x53ACL
     private const val ID_CUES = 0x1C53BB6BL
+    private const val ID_TRACKS = 0x1654AE6BL
+    private const val ID_TRACK_ENTRY = 0xAEL
+    private const val ID_TRACK_TYPE = 0x83L
+    private const val ID_LANGUAGE = 0x22B59CL
+    private const val ID_LANGUAGE_IETF = 0x22B59DL
+    private const val ID_NAME = 0x536EL
+    private const val ID_FLAG_FORCED = 0x55AAL
+    private const val ID_CLUSTER = 0x1F43B675L
+    private const val TRACK_AUDIO = 2L
+    private const val TRACK_SUBTITLE = 17L
+
+    /** Audio and subtitle tracks of a Matroska file, read from its first bytes. */
+    data class HeadTracks(val audio: List<TrackInfo>, val subtitles: List<TrackInfo>)
+
+    /**
+     * The Matroska Tracks element, when it lies entirely in [head] (it sits right after the header
+     * in almost every file: measured 1.6-15 KB on 16 real files out of 17). Null when [head] is not
+     * Matroska, the element is cut off or comes after the first Cluster.
+     */
+    fun mkvTracks(head: ByteArray): HeadTracks? {
+        val ebml = readElement(head, 0) ?: return null
+        if (ebml.id != ID_EBML || ebml.size == null) return null
+        val segment = readElement(head, ebml.dataStart + ebml.size.toInt()) ?: return null
+        if (segment.id != ID_SEGMENT) return null
+        var pos = segment.dataStart
+        while (pos < head.size) {
+            val child = readElement(head, pos) ?: return null
+            if (child.id == ID_CLUSTER) return null
+            val size = child.size ?: return null
+            val end = child.dataStart + size
+            if (child.id == ID_TRACKS) {
+                if (end > head.size) return null
+                return readTracks(head, child.dataStart, end.toInt())
+            }
+            pos = end.takeIf { it < head.size }?.toInt() ?: return null
+        }
+        return null
+    }
+
+    private fun readTracks(head: ByteArray, start: Int, end: Int): HeadTracks? {
+        val audio = mutableListOf<TrackInfo>()
+        val subtitles = mutableListOf<TrackInfo>()
+        var pos = start
+        while (pos < end) {
+            val entry = readElement(head, pos) ?: return null
+            val size = entry.size?.toInt() ?: return null
+            val entryEnd = entry.dataStart + size
+            if (entryEnd > end) return null
+            if (entry.id == ID_TRACK_ENTRY) {
+                var type = 0L
+                var language = "eng" // Matroska default when the element is missing
+                var ietf: String? = null
+                var name = ""
+                var forced = false
+                var p = entry.dataStart
+                while (p < entryEnd) {
+                    val field = readElement(head, p) ?: return null
+                    val fieldSize = field.size?.toInt() ?: return null
+                    if (field.dataStart + fieldSize > entryEnd) return null
+                    when (field.id) {
+                        ID_TRACK_TYPE -> type = readUInt(head, field.dataStart, fieldSize)
+                        ID_LANGUAGE -> language = readString(head, field.dataStart, fieldSize)
+                        ID_LANGUAGE_IETF -> ietf = readString(head, field.dataStart, fieldSize)
+                        ID_NAME -> name = String(head, field.dataStart, fieldSize, Charsets.UTF_8)
+                        ID_FLAG_FORCED -> forced = readUInt(head, field.dataStart, fieldSize) != 0L
+                    }
+                    p = field.dataStart + fieldSize
+                }
+                val lang = ietf?.takeIf { it.isNotBlank() } ?: language
+                when (type) {
+                    TRACK_AUDIO -> audio += TrackInfo(audio.size, name, lang)
+                    TRACK_SUBTITLE -> subtitles += TrackInfo(subtitles.size, name, lang, isForced = forced)
+                }
+            }
+            pos = entryEnd
+        }
+        return HeadTracks(audio, subtitles)
+    }
+
+    private fun readString(buf: ByteArray, pos: Int, size: Int): String =
+        String(buf, pos, size, Charsets.ISO_8859_1).trimEnd('\u0000').trim()
 
     /** Absolute file position of the index, or null when [head] does not tell it. */
     fun indexPosition(head: ByteArray): Long? = cuesPosition(head) ?: moovPosition(head)
