@@ -38,6 +38,9 @@ internal object ForkLinkPrewarm {
     private const val MIN_TAIL_FILE_BYTES = 64L * 1024 * 1024
     /** Detail page + the Continue Watching titles prepared on app start. */
     private const val MAX_TAILS = 4
+    /** Detail page only: the start of the file, about the first seconds of video (see [headSize]). */
+    internal const val MIN_HEAD_BYTES = 4 * 1024 * 1024
+    internal const val MAX_HEAD_BYTES = 16 * 1024 * 1024
 
     private data class Entry(val resolvedUrl: String, val atMs: Long)
 
@@ -66,6 +69,28 @@ internal object ForkLinkPrewarm {
     }
 
     fun tailFor(url: String): TailBuffer? = tails[url]
+
+    // One head at a time (detail page): the newest replaces the others, except the playing one.
+    private val heads = ConcurrentHashMap<String, HeadBuffer>()
+
+    fun headFor(url: String): HeadBuffer? = heads[url]
+
+    /** The player went past the head: free the memory. */
+    fun dropHead(url: String) {
+        heads.remove(url)
+    }
+
+    private fun keepHead(url: String, head: HeadBuffer) {
+        heads.keys.filter { it != playingUrl }.forEach { heads.remove(it) }
+        heads[url] = head
+    }
+
+    /**
+     * About 4 s of video at the file's average bitrate (a film runs ~1.5 h): the player starts once
+     * it has 3 s buffered. Between [MIN_HEAD_BYTES] and [MAX_HEAD_BYTES].
+     */
+    internal fun headSize(totalLength: Long): Int =
+        (totalLength / 1000).coerceIn(MIN_HEAD_BYTES.toLong(), MAX_HEAD_BYTES.toLong()).toInt()
 
     // The url the player opened last: its tail stays while the next episode gets prepared.
     @Volatile private var playingUrl: String? = null
@@ -108,6 +133,7 @@ internal object ForkLinkPrewarm {
 
     fun forget(url: String) {
         entries.remove(url)
+        heads.remove(url)
         if (readyAt.remove(url) != null) publishReady()
     }
 
@@ -123,10 +149,11 @@ internal object ForkLinkPrewarm {
         rawHeaders: Map<String, String>?,
         withTail: Boolean = true,
         maxTailBytes: Int = TAIL_BYTES,
+        withHead: Boolean = false,
     ): String? {
         val request = PlayerMediaSourceFactory.normalizePlaybackRequest(rawUrl, rawHeaders)
         val url = request.url
-        if (!isPrewarmable(url) || tails.containsKey(url)) return null
+        if (!isPrewarmable(url) || tails.containsKey(url) && (!withHead || heads.containsKey(url))) return null
         if (!withTail && resolvedFor(url) != null) return null
         val startedAt = SystemClock.elapsedRealtime()
         return try {
@@ -211,6 +238,30 @@ internal object ForkLinkPrewarm {
                         )
                     }
                 }
+                // The head holds the first seconds of video: the first frame needs no network.
+                if (withHead && totalLength != null && totalLength >= MIN_TAIL_FILE_BYTES) {
+                    val headStartedAt = SystemClock.elapsedRealtime()
+                    val headBytes = headSize(totalLength)
+                    val headCall = call.newBuilder()
+                        .url(finalUrl)
+                        .header("Range", "bytes=0-${headBytes - 1}")
+                        .build()
+                    client.newCall(headCall).execute().use { response ->
+                        val range = response.header("Content-Range")
+                        val bytes = if (response.code == 206 &&
+                            range?.startsWith("bytes 0-") == true &&
+                            totalFromContentRange(range) == totalLength
+                        ) response.body?.bytes() else null
+                        if (bytes != null && bytes.size == headBytes) {
+                            keepHead(url, HeadBuffer(totalLength, bytes))
+                        }
+                        Log.i(
+                            TAG,
+                            "HEAD code=${response.code} kept=${bytes?.size == headBytes} bytes=$headBytes " +
+                                "ms=${SystemClock.elapsedRealtime() - headStartedAt}"
+                        )
+                    }
+                }
                 null
             }
         } catch (e: Exception) {
@@ -243,17 +294,11 @@ internal object ForkLinkPrewarm {
     private fun canonical(url: String): String = url.toHttpUrlOrNull()?.toString() ?: url
 }
 
-/** The last bytes of a stream, kept in memory. Pure Kotlin so it can be unit tested. */
-internal class TailBuffer(val totalLength: Long, private val bytes: ByteArray) {
-    val start: Long = totalLength - bytes.size
+/** Bytes of a stream kept in memory, at file positions [start, end). Pure Kotlin so it can be unit tested. */
+internal open class KeptBytes(val start: Long, private val bytes: ByteArray) {
+    val end: Long get() = start + bytes.size
 
-    /** True when a read of [length] bytes (-1 = to the end) at [position] lies entirely in the tail. */
-    fun covers(position: Long, length: Long): Boolean {
-        if (position < start || position >= totalLength) return false
-        return length < 0 || position + length <= totalLength
-    }
-
-    /** Copies up to [length] bytes at [position]; -1 at the end of the stream. */
+    /** Copies up to [length] bytes at [position]; -1 outside the kept range. */
     fun copy(position: Long, target: ByteArray, offset: Int, length: Int): Int {
         val n = count(position, length)
         if (n <= 0) return -1
@@ -269,8 +314,23 @@ internal class TailBuffer(val totalLength: Long, private val bytes: ByteArray) {
     }
 
     private fun count(position: Long, length: Int): Int =
-        if (position < start) 0 else minOf(length.toLong(), totalLength - position).toInt()
+        if (position < start || position >= end) 0 else minOf(length.toLong(), end - position).toInt()
 }
+
+/** The last bytes of a stream, kept in memory. */
+internal class TailBuffer(val totalLength: Long, bytes: ByteArray) : KeptBytes(totalLength - bytes.size, bytes) {
+    /** True when a read of [length] bytes (-1 = to the end) at [position] lies entirely in the tail. */
+    fun covers(position: Long, length: Long): Boolean {
+        if (position < start || position >= totalLength) return false
+        return length < 0 || position + length <= totalLength
+    }
+}
+
+/**
+ * The first bytes of a stream (header + the first seconds of video), kept in memory: the player
+ * starts from them and goes on from the network where they end (see ForkPrewarmedDataSource).
+ */
+internal class HeadBuffer(val totalLength: Long, bytes: ByteArray) : KeptBytes(0, bytes)
 
 /**
  * The link led to a placeholder video (AIOStreams clip or a file too small to be the content). A FileNotFoundException, so the default
@@ -289,11 +349,15 @@ internal class ForkPrewarmedDataSource(
     private val originalUrl: String
 ) : DataSource by upstream, androidx.media3.common.ByteBufferDataReader {
 
-    // Set while an open is served from the prefetched tail instead of the network.
-    private var tail: TailBuffer? = null
+    // Set while an open is served from memory (prefetched tail or head) instead of the network.
+    private var tail: KeptBytes? = null
     private var tailPosition = 0L
     private var tailRemaining = 0L
     private var tailUri: Uri? = null
+    // Head opens only: what is left to read from the network once the memory runs out
+    // (C.LENGTH_UNSET = to the end of the file, 0 = nothing) and the open it continues.
+    private var netRemaining = 0L
+    private var memSpec: DataSpec? = null
 
     // Diagnostics (tag ForkDS): one line per open and per close, with read counts and timings.
     private val dsId = nextDsId.incrementAndGet()
@@ -342,6 +406,7 @@ internal class ForkPrewarmedDataSource(
         upstream is androidx.media3.common.ByteBufferDataReader && upstream.supportsByteBufferRead()
 
     override fun read(buffer: java.nio.ByteBuffer, length: Int): Int {
+        if (tail != null && tailRemaining <= 0 && netRemaining != 0L) continueFromNetwork()
         val t = tail ?: return (upstream as androidx.media3.common.ByteBufferDataReader).read(buffer, length)
             .also { countRead(it, byteBuffer = true) }
         if (tailRemaining <= 0) return C.RESULT_END_OF_INPUT.also { countRead(it, byteBuffer = true) }
@@ -354,8 +419,9 @@ internal class ForkPrewarmedDataSource(
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-        val t = tail ?: return upstream.read(buffer, offset, length).also { countRead(it, byteBuffer = false) }
         if (length == 0) return 0
+        if (tail != null && tailRemaining <= 0 && netRemaining != 0L) continueFromNetwork()
+        val t = tail ?: return upstream.read(buffer, offset, length).also { countRead(it, byteBuffer = false) }
         if (tailRemaining <= 0) return C.RESULT_END_OF_INPUT.also { countRead(it, byteBuffer = false) }
         val n = t.copy(tailPosition, buffer, offset, minOf(length.toLong(), tailRemaining).toInt())
         countRead(n, byteBuffer = false)
@@ -375,6 +441,8 @@ internal class ForkPrewarmedDataSource(
             logClose("tail")
             tail = null
             tailUri = null
+            netRemaining = 0L
+            memSpec = null
             return
         }
         val startedAt = SystemClock.elapsedRealtime()
@@ -400,6 +468,27 @@ internal class ForkPrewarmedDataSource(
                 logOpen("tail", dataSpec, tailRemaining, startedAt)
                 return tailRemaining
             }
+        ForkLinkPrewarm.headFor(originalUrl)
+            ?.takeIf { dataSpec.position >= 0 && dataSpec.position < it.end }
+            ?.let { h ->
+                val wanted = if (dataSpec.length == C.LENGTH_UNSET.toLong()) {
+                    h.totalLength - dataSpec.position
+                } else dataSpec.length
+                val fromMemory = minOf(wanted, h.end - dataSpec.position)
+                tail = h
+                tailPosition = dataSpec.position
+                tailRemaining = fromMemory
+                netRemaining = wanted - fromMemory
+                memSpec = dataSpec
+                tailUri = Uri.parse(ForkLinkPrewarm.resolvedFor(originalUrl) ?: originalUrl)
+                Log.i("ForkPrewarm", "HEAD_HIT pos=${dataSpec.position} mem=$fromMemory net=$netRemaining")
+                logOpen("head", dataSpec, wanted, startedAt)
+                return wanted
+            }
+        if (dataSpec.position > 0) ForkLinkPrewarm.headFor(originalUrl)?.let {
+            // Resumed or seeked past the head: it will not be read any more.
+            ForkLinkPrewarm.dropHead(originalUrl)
+        }
         ForkLinkPrewarm.resolvedFor(originalUrl)?.let { resolved ->
             try {
                 return upstream.open(dataSpec.withUri(Uri.parse(resolved)))
@@ -435,6 +524,38 @@ internal class ForkPrewarmedDataSource(
         ForkLinkPrewarm.markReady(originalUrl)
         logOpen("original", dataSpec, length, startedAt)
         return length
+    }
+
+    /**
+     * The head ran out inside an open: goes on from the network at the same position, on the
+     * resolved url (else the original link). The head is not needed any more once passed.
+     */
+    private fun continueFromNetwork() {
+        val spec = memSpec ?: return
+        val startedAt = SystemClock.elapsedRealtime()
+        val remaining = netRemaining
+        val next = spec.subrange(tailPosition - spec.position, remaining)
+        logClose("head")
+        tail = null
+        tailUri = null
+        netRemaining = 0L
+        memSpec = null
+        ForkLinkPrewarm.dropHead(originalUrl)
+        val resolved = ForkLinkPrewarm.resolvedFor(originalUrl)
+        if (resolved != null) {
+            try {
+                upstream.open(next.withUri(Uri.parse(resolved)))
+                logOpen("head->net", next, remaining, startedAt)
+                return
+            } catch (e: IOException) {
+                if (isCancellation(e)) throw e
+                Log.w("ForkPrewarm", "resolved url failed after the head (${e.javaClass.simpleName}), back to the original link")
+                ForkLinkPrewarm.forget(originalUrl)
+                runCatching { upstream.close() }
+            }
+        }
+        upstream.open(next)
+        logOpen("head->original", next, remaining, startedAt)
     }
 
     /**
