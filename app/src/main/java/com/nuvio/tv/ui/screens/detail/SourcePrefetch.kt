@@ -191,6 +191,7 @@ class SourcePrefetchViewModel @Inject constructor(
         pickedUrl = null
         pickedStream = null
         previous?.let { cancelSearch(it, previousBingeGroup) }
+        ForkTiming.mark("PREFETCH start ${next.type} ${next.videoId}")
         _state.value = SourcePrefetchState.Hidden
         job = viewModelScope.launch { run(next) }
     }
@@ -244,6 +245,12 @@ class SourcePrefetchViewModel @Inject constructor(
         bingeGroupOfTarget = persistedBingeGroup
 
         val expectedSources = (installedAddonOrder + serverSourceNames).toSet()
+        ForkTiming.mark(
+            "SEARCH start cached=${cachedLink != null} sources=" +
+                expectedSources.joinToString { "$it(L${AutoPlayPriority.levelOf(it)})" }
+        )
+        val seenSources = hashSetOf<String>()
+        var pickLogged = false
         if (cachedLink == null) {
             _state.value = SourcePrefetchState.Searching(currentLevel(expectedSources))
         }
@@ -308,22 +315,44 @@ class SourcePrefetchViewModel @Inject constructor(
                 }
             }
             lastGroups = result.data
-            if (shown) return@collect
             val responded = result.data.mapTo(hashSetOf()) { it.addonName }
             val pending = expectedSources - responded
+            result.data.filter { seenSources.add(it.addonName) }.forEach { group ->
+                ForkTiming.mark(
+                    "ADDON ${group.addonName}(L${AutoPlayPriority.levelOf(group.addonName)}) " +
+                        "streams=${group.streams.size} pending=${pending.size}"
+                )
+            }
+            if (shown) return@collect
             if (AutoPlayPriority.isActive) {
                 val candidate = pick(result.data)
                 val allStreams = result.data.flatMap { it.streams }
                 if (candidate != null && AutoPlayPriority.isSettled(candidate, allStreams, pending)) {
+                    ForkTiming.mark(
+                        "PICK settled ${candidate.addonName}(L${AutoPlayPriority.levelOf(candidate.addonName)}) " +
+                            "still pending=" + pending.joinToString { "$it(L${AutoPlayPriority.levelOf(it)})" }
+                    )
                     show(candidate)
                     return@collect
+                }
+                if (candidate != null && !pickLogged) {
+                    pickLogged = true
+                    ForkTiming.mark(
+                        "PICK waiting: candidate ${candidate.addonName}(L${AutoPlayPriority.levelOf(candidate.addonName)}) " +
+                            "blocked by " + pending.joinToString { "$it(L${AutoPlayPriority.levelOf(it)})" }
+                    )
                 }
             }
             _state.value = SourcePrefetchState.Searching(currentLevel(pending))
         }
         // Search finished (or every result came from the cache).
+        ForkTiming.mark(
+            "SEARCH done, never answered=" +
+                (expectedSources - seenSources).joinToString { "$it(L${AutoPlayPriority.levelOf(it)})" }
+        )
         if (!shown) {
             val finalPick = pick(lastGroups)
+            ForkTiming.mark("PICK at search end ${finalPick?.addonName}")
             if (finalPick != null) show(finalPick) else _state.value = SourcePrefetchState.NotFound
         }
         // Once the first link is prepared, check the next ones the player fallback would try.
@@ -396,10 +425,12 @@ class SourcePrefetchViewModel @Inject constructor(
             return
         }
         _state.value = SourcePrefetchState.Searching(level = null, preparing = true)
+        ForkTiming.mark("PREWARM start ${ready.sourceName}")
         prewarmJob = viewModelScope.launch {
             val placeholder = withTimeoutOrNull(PREWARM_TIMEOUT_MS) {
                 com.nuvio.tv.ui.screens.player.ForkLinkPrewarm.prewarm(url, headers, maxTailBytes = maxTailBytes)
             }
+            ForkTiming.mark("PREWARM done placeholder=$placeholder -> READY")
             if (placeholder != null) {
                 // AIOStreams placeholder video (torrent not ready...): the link is now marked dead,
                 // so the autoplay pick skips it. Drop it from "reuse last link" too and pick again;
