@@ -165,10 +165,25 @@ internal object ForkLinkPrewarm {
                         forget(url)
                         return@prewarm ForkDeadLinks.TOO_SMALL
                     }
+                    // Never read a 200 body: that would be the whole file.
+                    if (response.code == 206) head = response.peekBody(HEAD_BYTES.toLong()).bytes()
+                    val tracks = head?.let { ForkStreamIndex.mkvTracks(it) }
+                    if (tracks != null) {
+                        Log.i(
+                            TAG,
+                            "TRACKS audio=${tracks.audio.joinToString(",") { it.language.orEmpty() }} " +
+                                "subs=${tracks.subtitles.joinToString(",") { it.language.orEmpty() }}"
+                        )
+                    }
+                    if (tracks != null && ForkLanguageRules.surelyMissingItalian(tracks)) {
+                        // Addon labels said Italian, the file says otherwise: skip it before playback.
+                        Log.w(TAG, "PLACEHOLDER ${ForkDeadLinks.NO_ITALIAN}: link marked dead")
+                        ForkDeadLinks.markDead(rawUrl, url)
+                        forget(url)
+                        return@prewarm ForkDeadLinks.NO_ITALIAN
+                    }
                     if (response.isSuccessful && redirected) remember(url, finalUrl)
                     if (response.isSuccessful) markReady(url)
-                    // Never read a 200 body: that would be the whole file.
-                    if (withTail && response.code == 206) head = response.peekBody(HEAD_BYTES.toLong()).bytes()
                     finalUrl to total.takeIf { response.code == 206 }
                 }
                 // The tail holds the Matroska index the player reads before the first frame.
