@@ -179,9 +179,6 @@ class SourcePrefetchViewModel @Inject constructor(
     /** Fork: room for a big Matroska index on the detail page; Continue Watching keeps the fixed tail. */
     var maxTailBytes: Int = com.nuvio.tv.ui.screens.player.ForkLinkPrewarm.MAX_TAIL_BYTES
 
-    /** Also keep the first seconds of the file in memory (detail page only: RAM). */
-    var withHead: Boolean = true
-
     fun start(type: String, videoId: String, contentId: String, season: Int?, episode: Int?) {
         val next = PrefetchTarget(type, videoId, contentId, season, episode)
         if (next == target) return
@@ -405,7 +402,7 @@ class SourcePrefetchViewModel @Inject constructor(
             val waited = android.os.SystemClock.elapsedRealtime() - startedAtMs
             if (waited < PREWARM_DWELL_MS) delay(PREWARM_DWELL_MS - waited)
             val placeholder = withTimeoutOrNull(PREWARM_TIMEOUT_MS) {
-                com.nuvio.tv.ui.screens.player.ForkLinkPrewarm.prewarm(url, headers, maxTailBytes = maxTailBytes, withHead = withHead)
+                com.nuvio.tv.ui.screens.player.ForkLinkPrewarm.prewarm(url, headers, maxTailBytes = maxTailBytes)
             }
             if (placeholder != null) {
                 // AIOStreams placeholder video (torrent not ready...): the link is now marked dead,
@@ -474,7 +471,7 @@ private const val NOT_FOUND_HOLD_MS = 3000L
 private const val PREWARM_DWELL_MS = 1500L
 /** Backup sources checked after the first one; up to twice as many checks when some turn out dead. */
 private const val BACKUP_SOURCES = 4
-private const val PREWARM_TIMEOUT_MS = 15_000L
+private const val PREWARM_TIMEOUT_MS = 10_000L
 
 private enum class Phase { Card, Collapse, Fly, Landed, Gone }
 
