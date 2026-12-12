@@ -54,4 +54,24 @@ class ForkTailBufferTest {
         assertEquals(null, ForkLinkPrewarm.totalFromContentRange("bytes 0-0/*"))
         assertEquals(null, ForkLinkPrewarm.totalFromContentRange(null))
     }
+
+    @Test
+    fun headServesTheStartOfTheFileOnly() {
+        val head = HeadBuffer(total, ByteArray(100) { it.toByte() }) // file positions 0..99
+        assertEquals(0L, head.start)
+        assertEquals(100L, head.end)
+        assertEquals(5, head.copy(95, ByteArray(10), 0, 10))
+        assertEquals(-1, head.copy(100, ByteArray(10), 0, 10))
+        val buffer = ByteBuffer.allocate(4)
+        assertEquals(4, head.copy(0, buffer, 10))
+        assertArrayEquals(byteArrayOf(0, 1, 2, 3), buffer.array())
+    }
+
+    @Test
+    fun headIsAFewSecondsOfVideo() {
+        val mb = 1024L * 1024
+        assertEquals(ForkLinkPrewarm.MIN_HEAD_BYTES, ForkLinkPrewarm.headSize(2_000 * mb))
+        assertEquals(ForkLinkPrewarm.MAX_HEAD_BYTES, ForkLinkPrewarm.headSize(23_700 * mb))
+        assertEquals((8_000 * mb / 1000).toInt(), ForkLinkPrewarm.headSize(8_000 * mb))
+    }
 }
