@@ -99,6 +99,19 @@ internal object ForkLanguageRules {
     }
 }
 
+/**
+ * Fork: the check done before playback, on the tracks read from the first bytes of the file (see
+ * [ForkStreamIndex.mkvTracks]). Only a sure "no Italian" counts: no Italian audio, no audio without
+ * a language and no Japanese audio (an anime may still get Italian subtitles from an add-on).
+ * Everything else is left to the check in the player.
+ */
+internal fun ForkLanguageRules.surelyMissingItalian(tracks: ForkStreamIndex.HeadTracks): Boolean {
+    if (tracks.audio.isEmpty()) return false
+    val verdict = verdict(tracks.audio, tracks.subtitles, emptyList(), false, isAnime = false)
+    return verdict == ForkLanguageRules.Verdict.MISSING &&
+        tracks.audio.none { isJapanese(it.language, it.name) }
+}
+
 private data class ForkLanguageSnapshot(
     val audio: List<TrackInfo>,
     val subtitles: List<TrackInfo>,

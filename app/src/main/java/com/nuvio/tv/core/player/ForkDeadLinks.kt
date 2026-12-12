@@ -36,6 +36,12 @@ object ForkDeadLinks {
     /** Placeholder name used for a link whose file is below [MIN_VIDEO_BYTES]. */
     const val TOO_SMALL = "too_small"
 
+    /**
+     * Name used for a link whose file surely has no Italian audio (tracks read from its first
+     * bytes, see ForkLinkPrewarm): autoplay and the fallback skip it like a placeholder.
+     */
+    const val NO_ITALIAN = "no_italian"
+
     /** True when [totalBytes] (the whole file, null when unknown) is too small to be a film or an episode. */
     fun isTooSmall(totalBytes: Long?): Boolean =
         totalBytes != null && totalBytes in 1 until MIN_VIDEO_BYTES
@@ -80,6 +86,7 @@ object ForkDeadLinks {
         "download_failed" -> "Fonte non disponibile: download fallito sul servizio debrid"
         "no_matching_file" -> "Fonte non disponibile: nessun file corrispondente nel torrent"
         "429" -> "Fonte non disponibile: troppe richieste al servizio debrid (429)"
+        NO_ITALIAN -> "Fonte scartata: il file non ha l'audio in italiano"
         TOO_SMALL -> "Fonte non disponibile: il servizio ha risposto con un video di avviso"
         else -> "Fonte non disponibile (AIOStreams: $name)"
     }
