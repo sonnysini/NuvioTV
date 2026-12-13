@@ -195,7 +195,18 @@ class PlayerRuntimeController(
     internal val initialSeason: Int? = navigationArgs.initialSeason
     internal val initialEpisode: Int? = navigationArgs.initialEpisode
     internal val initialEpisodeTitle: String? = navigationArgs.initialEpisodeTitle
-    internal val launchStartedAtElapsedMs: Long? = navigationArgs.launchStartedAtMs
+    internal val launchStartedAtElapsedMs: Long? = navigationArgs.launchStartedAtMs.also {
+        // Fork (sonnysini): where the link of this playback came from (log only).
+        android.util.Log.i(
+            "ForkPlay",
+            "OPEN origin=" + when {
+                navigationArgs.fromLinkCache -> "reuse-last-link"
+                navigationArgs.autoPlayNav -> "autoplay"
+                else -> "manual"
+            } + " addon=${navigationArgs.addonName} video=${navigationArgs.videoId} " +
+                "clickAgoMs=${it?.let { t -> android.os.SystemClock.elapsedRealtime() - t } ?: -1}"
+        )
+    }
     internal val rememberedAudioLanguage: String? = navigationArgs.rememberedAudioLanguage
     internal val rememberedAudioName: String? = navigationArgs.rememberedAudioName
     internal val cloudSessionToken: String? = navigationArgs.cloudSessionToken
