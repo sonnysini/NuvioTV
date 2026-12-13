@@ -2720,6 +2720,7 @@ private fun MetaDetailsContent(
         ) {
             // Hero as first item in the lazy column
             item(key = "hero", contentType = "hero") {
+                val forkBadgeSpace = sourcePrefetchBadgeSpace(enabled = isPlayEnabled && !shufflePoolEmpty)
                 Box(modifier = Modifier.bringIntoViewResponder(heroNoScrollResponder)) {
                     HeroContentSection(
                         forkHeroActionsEnd = {
@@ -2732,13 +2733,12 @@ private fun MetaDetailsContent(
                                 enabled = isPlayEnabled && !shufflePoolEmpty
                             )
                         },
+                        forkBelowActions = { SourcePrefetchBadges(space = forkBadgeSpace) },
+                        forkExtraHeight = forkBadgeSpace,
                         meta = meta,
                         nextEpisode = nextEpisode,
                         nextToWatch = nextToWatch,
-                        onPlayClick = {
-                            if (shufflePoolEmpty) showRandomEpisodeOverlay = true
-                            else { ForkPlayPrefetch.arm(); heroPlayClick() }
-                        },
+                        onPlayClick = { if (shufflePoolEmpty) showRandomEpisodeOverlay = true else heroPlayClick() },
                         isPlayEnabled = shufflePoolEmpty || isPlayEnabled,
                         onPlayLongPress = if (!shufflePoolEmpty && isPlayEnabled && (showManualPlayOption || nextToWatch?.isResume == true)) {
                             { showHeroPlayOptionsDialog = true }
