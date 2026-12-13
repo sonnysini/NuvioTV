@@ -35,6 +35,9 @@ data class StreamScreenUiState(
     val sourceChips: List<SourceChipItem> = emptyList(),
     val autoPlayStream: Stream? = null,
     val autoPlayPlaybackInfo: StreamPlaybackInfo? = null,
+    // Fork (sonnysini): the player preference read together with a reused link, so the screen
+    // never sees the link before the setting (a link reused in a few ms left it waiting forever).
+    val autoPlayPlayerPreference: com.nuvio.tv.data.local.PlayerPreference? = null,
     val error: String? = null,
     val playbackErrorMessage: String? = null
 ) {
