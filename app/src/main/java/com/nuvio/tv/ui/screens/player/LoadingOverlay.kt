@@ -160,7 +160,6 @@ fun LoadingOverlay(
                             modifier = Modifier
                                 .width(320.dp)
                                 .height(180.dp)
-                                .then(ForkLogoHandoff.loadingLogo()) // fork: hidden while the detail logo flies in
                         ) {
                             // Base layer: semi-transparent logo (always visible).
                             // When the fill effect is active we hold a steady low
@@ -226,6 +225,7 @@ fun LoadingOverlay(
                     }
 
                 }
+                com.nuvio.tv.ui.screens.detail.ForkPlayPrefetch.LoadingBadges() // fork: quality badges under the logo
 
                 // The horizontal progress bar is suppressed when the show logo
                 // is acting as the fill indicator. The text message stays visible.
