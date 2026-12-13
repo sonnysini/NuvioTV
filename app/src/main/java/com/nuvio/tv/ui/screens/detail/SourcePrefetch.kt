@@ -97,6 +97,7 @@ import com.nuvio.tv.data.local.StreamLinkCacheDataStore
 import com.nuvio.tv.data.mediaserver.ServerStreams
 import com.nuvio.tv.domain.model.AddonStreams
 import com.nuvio.tv.domain.model.Stream
+import com.nuvio.tv.domain.model.StreamBehaviorHints
 import com.nuvio.tv.data.local.StreamAutoPlayMode
 import com.nuvio.tv.domain.model.StreamBadge
 import com.nuvio.tv.domain.model.enabledAddons
@@ -221,10 +222,38 @@ class SourcePrefetchViewModel @Inject constructor(
             )
             if (cached != null) {
                 cachedLink = cached
+                // The cache keeps no badges: match them again on the cached name/description/filename.
+                val cachedBadges = withContext(Dispatchers.Default) {
+                    runCatching {
+                        val probe = Stream(
+                            name = cached.streamName,
+                            title = cached.releaseTitle,
+                            description = cached.streamDescription,
+                            url = cached.url,
+                            ytId = null,
+                            infoHash = cached.infoHash,
+                            fileIdx = cached.fileIdx,
+                            externalUrl = null,
+                            behaviorHints = StreamBehaviorHints(
+                                notWebReady = null,
+                                bingeGroup = cached.bingeGroup,
+                                countryWhitelist = null,
+                                proxyHeaders = null,
+                                videoSize = cached.videoSize,
+                                filename = cached.filename
+                            ),
+                            addonName = cached.addonName ?: cached.streamName,
+                            addonLogo = null
+                        )
+                        streamBadgePresentation.apply(
+                            listOf(AddonStreams(addonName = probe.addonName, addonLogo = null, streams = listOf(probe)))
+                        ).firstOrNull()?.streams?.firstOrNull()?.badges
+                    }.getOrNull().orEmpty()
+                }
                 publishReady(
                     SourcePrefetchState.Ready(
                         sourceName = cached.addonName ?: cached.streamName,
-                        badges = emptyList(),
+                        badges = cachedBadges,
                         fileSizeBytes = cached.videoSize,
                         showFileSizeBadge = showFileSize
                     ),
