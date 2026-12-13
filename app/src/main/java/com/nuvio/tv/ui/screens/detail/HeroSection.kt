@@ -136,9 +136,7 @@ fun HeroContentSection(
     onPlayFocusRestored: () -> Unit = {},
     onShowFullDescription: () -> Unit = {},
     onTruncationChanged: (Boolean) -> Unit = {},
-    forkHeroActionsEnd: @Composable () -> Unit = {},
-    forkAboveActions: @Composable () -> Unit = {},
-    forkLogoModifier: Modifier = Modifier
+    forkHeroActionsEnd: @Composable () -> Unit = {}
 ) {
     val context = LocalContext.current
     val isSeriesApi = remember(meta.apiType) {
@@ -225,8 +223,7 @@ fun HeroContentSection(
                     modifier = Modifier
                         .height(logoHeight)
                         .fillMaxWidth(logoMaxWidth)
-                        .padding(bottom = logoBottomPadding)
-                        .then(forkLogoModifier),
+                        .padding(bottom = logoBottomPadding),
                     contentScale = ContentScale.Fit,
                     alignment = Alignment.CenterStart
                 )
@@ -267,12 +264,12 @@ fun HeroContentSection(
                 exit = fadeOut(tween(NuvioMotion.tokens.durations.overlay))
             ) {
                 Column {
-                    forkAboveActions()
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         PlayButton(
+                            forkPrefetch = true,
                             text = if (isPlayEnabled) nextToWatch?.displayText else stringResource(R.string.playback_unavailable),
                             enabled = isPlayEnabled,
                             onClick = onPlayClick,
@@ -403,6 +400,7 @@ fun HeroContentSection(
 @Composable
 internal fun PlayButton(
     text: String?,
+    forkPrefetch: Boolean = false,
     enabled: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -431,7 +429,7 @@ internal fun PlayButton(
                 onClick()
             }
         },
-        modifier = modifier
+        modifier = com.nuvio.tv.ui.screens.detail.ForkPlayPrefetch.playRing(forkPrefetch).then(modifier) // fork
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged {
                 if (it.isFocused) {
@@ -505,11 +503,7 @@ internal fun PlayButton(
                 )
             )
         ) {
-            Icon(
-                painter = playPainter,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-            )
+            com.nuvio.tv.ui.screens.detail.ForkPlayPrefetch.PlayIcon(playPainter, forkPrefetch) // fork
             AnimatedVisibility(
                 visible = text != null,
                 enter = fadeIn(animationSpec = tween(NuvioMotion.tokens.durations.fast)),

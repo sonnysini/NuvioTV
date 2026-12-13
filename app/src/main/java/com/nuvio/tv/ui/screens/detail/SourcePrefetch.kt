@@ -45,6 +45,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
@@ -127,8 +129,8 @@ import kotlinx.coroutines.withContext
  * While the detail page is open the source search for the Play target starts in the
  * background, with exactly the parameters the stream screen will use, so the stream
  * screen joins the running (or finished) search of [StreamRepository] instead of
- * starting a new one. A round button next to the hero actions shows the progress; the
- * picked source's badges appear above the Play button once its link is ready.
+ * starting a new one. The hero's Play button shows the progress (a light running around it,
+ * then a bolt); the picked source's badges appear under the loading screen's logo after Play.
  * Only when autoplay is on.
  * Leaving the page drops a search that is still running.
  *
@@ -486,18 +488,17 @@ class SourcePrefetchViewModel @Inject constructor(
 
 
 // ---------------------------------------------------------------------------------------------
-// UI: the search runs inside a round button at the end of the hero actions (spinner, then a
-// bolt once the link is prepared). When the link is ready the stream's quality badges and its
-// size appear between the title logo and the Play button: the hero is bottom-aligned, so the
-// logo moves up and the buttons stay where they are. Nothing here takes focus.
+// UI: the search shows on the hero's own Play button (a light running around it, then a bolt
+// in place of the play icon once the link is prepared). The prepared stream's quality badges
+// and size appear under the title logo of the loading screen after Play. Nothing here takes
+// focus and the detail page keeps upstream's layout.
 // ---------------------------------------------------------------------------------------------
 
 /** Backup sources checked after the first one; up to twice as many checks when some turn out dead. */
 private const val BACKUP_SOURCES = 4
 private const val PREWARM_TIMEOUT_MS = 10_000L
-/** Height of the badge row (the stream list's chip height). */
-private val BADGE_ROW_HEIGHT = 20.dp
 
+/** Starts the prefetch for the hero's Play target and hands its state to [ForkPlayPrefetch]. */
 @Composable
 fun SourcePrefetchInfo(
     type: String,
@@ -513,44 +514,173 @@ fun SourcePrefetchInfo(
         if (enabled) viewModel.start(type, videoId, contentId, season, episode)
     }
     val state by viewModel.state.collectAsStateWithLifecycle()
-    if (!enabled) return
-    when (state) {
-        is SourcePrefetchState.Searching -> PrefetchButton(ready = false, modifier = modifier)
-        is SourcePrefetchState.Ready -> PrefetchButton(ready = true, modifier = modifier)
-        SourcePrefetchState.Hidden, SourcePrefetchState.NotFound -> Unit
+    val shown = if (enabled) state else SourcePrefetchState.Hidden
+    val owner = remember { Any() }
+    LaunchedEffect(shown) { ForkPlayPrefetch.publish(owner, shown) }
+    androidx.compose.runtime.DisposableEffect(owner) {
+        onDispose { ForkPlayPrefetch.release(owner) }
     }
 }
 
 /**
- * The prepared stream's badges and size, shown above the hero actions once the link is ready.
- * Shares the page's [SourcePrefetchViewModel] with [SourcePrefetchInfo].
+ * Fork: what the hero's Play button and the loading screen draw for the source prefetch.
+ * The detail page on screen publishes its state here (owner token, so a page being disposed
+ * after the next one appeared does not wipe it).
  */
-@Composable
-fun SourcePrefetchBadges(
-    enabled: Boolean,
-    viewModel: SourcePrefetchViewModel = hiltViewModel()
-) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
-    // The row keeps its place between the title logo and Play while the page looks for a stream,
-    // so nothing moves when the badges arrive: they only fade in.
-    if (!enabled || state == SourcePrefetchState.Hidden) return
-    val ready = state as? SourcePrefetchState.Ready
-    var lastReady by remember { mutableStateOf<SourcePrefetchState.Ready?>(null) }
-    if (ready != null) lastReady = ready
-    val alpha by animateFloatAsState(
-        targetValue = if (ready != null) 1f else 0f,
-        animationSpec = tween(if (ready != null) 350 else 150),
-        label = "forkBadgesAlpha"
-    )
-    Box(
-        modifier = Modifier
-            .padding(bottom = NuvioTheme.spacing.md)
-            .height(BADGE_ROW_HEIGHT)
-            .graphicsLayer { this.alpha = alpha },
-        contentAlignment = Alignment.CenterStart
-    ) {
-        val shown = ready ?: lastReady ?: return@Box
+object ForkPlayPrefetch {
+    private var state by mutableStateOf<SourcePrefetchState>(SourcePrefetchState.Hidden)
+    private var owner: Any? = null
+
+    private class Armed(val ready: SourcePrefetchState.Ready, val at: Long)
+    @Volatile private var armed: Armed? = null
+    /** Badges stay valid for the loading screens of the Play press that armed them. */
+    private const val ARMED_MS = 60_000L
+
+    private val RingGap = 5.dp
+    private val RingStroke = 2.5.dp
+    private const val FOCUSED_SCALE = 1.1f
+    private const val LAP_MS = 1_300
+    private const val COMET_FRACTION = 0.24f
+
+    internal fun publish(token: Any, value: SourcePrefetchState) {
+        owner = token
+        state = value
+    }
+
+    internal fun release(token: Any) {
+        if (owner === token) {
+            owner = null
+            state = SourcePrefetchState.Hidden
+        }
+    }
+
+    /** Called on Play: the loading screens that follow show this stream's badges. */
+    fun arm() {
+        armed = (state as? SourcePrefetchState.Ready)?.let {
+            Armed(it, android.os.SystemClock.elapsedRealtime())
+        }
+    }
+
+    /**
+     * Light running around the Play button while the search runs; when the link is ready the
+     * ring closes with a short flash and fades. Drawn outside the button, scaled with its focus.
+     */
+    @Composable
+    fun playRing(active: Boolean): Modifier {
+        if (!active) return Modifier
+        val current = state
+        val searching = current is SourcePrefetchState.Searching
+        val ready = current is SourcePrefetchState.Ready
+        var focused by remember { mutableStateOf(false) }
+        val scale = animateFloatAsState(if (focused) FOCUSED_SCALE else 1f, tween(150), label = "forkRingScale")
+        val runAlpha = animateFloatAsState(if (searching) 1f else 0f, tween(300), label = "forkRingAlpha")
+        val flash = remember { Animatable(0f) }
+        var sawSearching by remember { mutableStateOf(false) }
+        LaunchedEffect(searching, ready) {
+            if (searching) {
+                sawSearching = true
+            } else if (ready && sawSearching) {
+                sawSearching = false
+                flash.snapTo(0f)
+                flash.animateTo(1f, tween(350, easing = FastOutSlowInEasing))
+                flash.animateTo(2f, tween(600))
+            }
+        }
+        val running = searching || runAlpha.value > 0f
+        val phase = if (running) {
+            rememberInfiniteTransition(label = "forkRing").animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(tween(LAP_MS, easing = LinearEasing)),
+                label = "forkRingPhase"
+            )
+        } else null
+        val path = remember { androidx.compose.ui.graphics.Path() }
+        val segment = remember { androidx.compose.ui.graphics.Path() }
+        val measure = remember { androidx.compose.ui.graphics.PathMeasure() }
+        return Modifier
+            .onFocusChanged { focused = it.hasFocus || it.isFocused }
+            .drawWithContent {
+                drawContent()
+                val run = runAlpha.value
+                val f = flash.value
+                if (run <= 0f && (f <= 0f || f >= 2f)) return@drawWithContent
+                val gap = RingGap.toPx()
+                val stroke = RingStroke.toPx()
+                val w = size.width + gap * 2
+                val h = size.height + gap * 2
+                path.reset()
+                path.addRoundRect(
+                    androidx.compose.ui.geometry.RoundRect(
+                        left = -gap, top = -gap, right = -gap + w, bottom = -gap + h,
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2f)
+                    )
+                )
+                measure.setPath(path, false)
+                val length = measure.length
+                scale(scale.value) {
+                    if (run > 0f) {
+                        drawPath(path, Color.White.copy(alpha = 0.22f * run), style = Stroke(width = stroke))
+                        val start = (phase?.value ?: 0f) * length
+                        val end = start + length * COMET_FRACTION
+                        segment.reset()
+                        measure.getSegment(start, minOf(end, length), segment, true)
+                        if (end > length) measure.getSegment(0f, end - length, segment, true)
+                        drawPath(segment, Color.White.copy(alpha = 0.28f * run), style = Stroke(width = stroke * 3.2f, cap = StrokeCap.Round))
+                        drawPath(segment, Color.White.copy(alpha = run), style = Stroke(width = stroke, cap = StrokeCap.Round))
+                    }
+                    if (f > 0f && f < 2f) {
+                        val alpha = if (f <= 1f) 1f else 2f - f
+                        segment.reset()
+                        measure.getSegment(0f, length * f.coerceAtMost(1f), segment, true)
+                        drawPath(segment, Color.White.copy(alpha = 0.3f * alpha), style = Stroke(width = stroke * 3.2f, cap = StrokeCap.Round))
+                        drawPath(segment, Color.White.copy(alpha = alpha), style = Stroke(width = stroke, cap = StrokeCap.Round))
+                    }
+                }
+            }
+    }
+
+    /** The Play button's icon: upstream's play icon, a bolt once the prepared link is ready. */
+    @Composable
+    fun PlayIcon(default: androidx.compose.ui.graphics.painter.Painter, active: Boolean) {
+        val ready = active && state is SourcePrefetchState.Ready
+        AnimatedContent(
+            targetState = ready,
+            transitionSpec = {
+                (fadeIn(tween(200, delayMillis = 100)) + scaleIn(tween(300), initialScale = 0.3f)) togetherWith
+                    (fadeOut(tween(150)) + androidx.compose.animation.scaleOut(tween(150), targetScale = 0.3f))
+            },
+            contentAlignment = Alignment.Center,
+            label = "forkPlayIcon"
+        ) { isReady ->
+            if (isReady) {
+                Icon(imageVector = Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(20.dp))
+            } else {
+                Icon(painter = default, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+
+    /** Quality badges and size of the stream being started, under the loading screen's logo. */
+    @Composable
+    fun LoadingBadges() {
+        val shown = armed?.takeIf {
+            android.os.SystemClock.elapsedRealtime() - it.at < ARMED_MS
+        }?.ready ?: return
+        val size = shown.fileSizeBytes?.takeIf { shown.showFileSizeBadge && it > 0 }
+        if (shown.badges.isEmpty() && size == null) return
+        val alpha = remember { Animatable(0f) }
+        LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(300)
+            alpha.animateTo(1f, tween(400))
+        }
         Row(
+            modifier = Modifier
+                .offset(y = 96.dp)
+                .graphicsLayer {
+                    this.alpha = alpha.value
+                    translationY = (1f - alpha.value) * 8.dp.toPx()
+                },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs)
         ) {
@@ -566,7 +696,6 @@ fun SourcePrefetchBadges(
                     layout(width, placeable.height) { placeable.place(0, 0) }
                 }
             )
-            val size = shown.fileSizeBytes?.takeIf { shown.showFileSizeBadge && it > 0 }
             if (size != null) SizeChip(size)
         }
     }
@@ -594,60 +723,6 @@ private fun SizeChip(bytes: Long) {
             fontWeight = FontWeight.Bold,
             color = Color.White,
             maxLines = 1
-        )
-    }
-}
-
-/** Round button styled like the hero's own: a spinner while searching, a bolt once ready. */
-@OptIn(ExperimentalTvMaterial3Api::class)
-@Composable
-private fun PrefetchButton(ready: Boolean, modifier: Modifier) {
-    IconButton(
-        onClick = {},
-        modifier = modifier
-            .size(NuvioTheme.spacing.xxxl)
-            .focusProperties { canFocus = false },
-        colors = IconButtonDefaults.colors(
-            containerColor = NuvioTheme.colors.BackgroundCard,
-            contentColor = NuvioTheme.colors.TextPrimary
-        ),
-        shape = IconButtonDefaults.shape(shape = CircleShape)
-    ) {
-        AnimatedContent(
-            targetState = ready,
-            transitionSpec = { (fadeIn(tween(250)) + scaleIn(tween(300), initialScale = 0.4f)) togetherWith fadeOut(tween(150)) },
-            label = "prefetch_button"
-        ) { isReady ->
-            if (isReady) {
-                Icon(
-                    imageVector = Icons.Default.Bolt,
-                    contentDescription = "Fonte pronta",
-                    modifier = Modifier.size(NuvioTheme.spacing.xl)
-                )
-            } else {
-                PrefetchSpinner()
-            }
-        }
-    }
-}
-
-@Composable
-private fun PrefetchSpinner() {
-    val rotation by rememberInfiniteTransition(label = "prefetch_spinner").animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(durationMillis = 900, easing = LinearEasing)),
-        label = "prefetch_rotation"
-    )
-    Canvas(modifier = Modifier.size(24.dp)) {
-        val stroke = 3.dp.toPx()
-        drawCircle(color = Color.White.copy(alpha = 0.25f), style = Stroke(width = stroke))
-        drawArc(
-            color = Color.White,
-            startAngle = rotation,
-            sweepAngle = 90f,
-            useCenter = false,
-            style = Stroke(width = stroke, cap = StrokeCap.Round)
         )
     }
 }
