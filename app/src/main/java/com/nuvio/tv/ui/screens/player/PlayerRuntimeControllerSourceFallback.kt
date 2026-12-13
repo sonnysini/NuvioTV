@@ -95,6 +95,12 @@ internal fun PlayerRuntimeController.tryFallbackToNextSourceAfterError(
     }
     val videoId = currentVideoId ?: contentId ?: return false
 
+    // Fork (sonnysini): why the player moves on to a backup source (log only).
+    Log.i(
+        "ForkPlay",
+        "FALLBACK attempt=${sourceFallbackAttempts + 1}/$streamAutoPlayFallbackMaxSources " +
+            "from=$currentAddonName reason=${errorMessage.take(160)}"
+    )
     val state = _uiState.value
     val failedAddonName = currentAddonName
     val failedInfoHash = state.currentStreamInfoHash ?: navigationArgs.infoHash

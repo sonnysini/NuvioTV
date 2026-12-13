@@ -470,6 +470,11 @@ class StreamScreenViewModel @Inject constructor(
 
             val directFlowActive = directAutoPlayFlowEnabledForSession
             var resolvedAutoPlayTarget = false
+            ForkStreamLog.start(
+                "OPEN $streamCacheKey manual=$manualSelection direct=$directFlowActive " +
+                    "mode=${playerSettings.streamAutoPlayMode} reuse=${playerSettings.streamReuseLastLinkEnabled} " +
+                    "handled=$autoPlayHandledForSession timeout=${playerSettings.streamAutoPlayTimeoutSeconds}s force=$forceRefresh"
+            )
 
             if (directFlowActive) {
                 updateUiStateIfChanged {
@@ -524,6 +529,9 @@ class StreamScreenViewModel @Inject constructor(
                     resolvedAutoPlayTarget = true
                     updateUiStateIfChanged { it.copy(autoPlayStream = cachedUsenet, showDirectAutoPlayOverlay = true) }
                 } else if (cached != null && cached.nzbUrl == null) {
+                    ForkStreamLog.mark(
+                        "REUSE hit addon=${cached.addonName} host=${ForkStreamLog.host(cached.url)} torrent=${cached.infoHash != null && cached.url.isNullOrBlank()}"
+                    )
                     autoPlayHandledForSession = true
                     resolvedAutoPlayTarget = true
                     val isCachedTorrent = cached.infoHash != null && cached.url.isNullOrBlank()
@@ -573,6 +581,9 @@ class StreamScreenViewModel @Inject constructor(
                 }
             }
 
+            if (!resolvedAutoPlayTarget && playerSettings.streamReuseLastLinkEnabled) {
+                ForkStreamLog.mark("REUSE miss (handled=$autoPlayHandledForSession)")
+            }
             updateUiStateIfChanged {
                 it.copy(
                     isLoading = forceRefresh || it.allStreams.isEmpty(),
@@ -608,6 +619,7 @@ class StreamScreenViewModel @Inject constructor(
                 contentId?.let { bingeGroupCacheDataStore.getInfoHash(it) }
             } else null
 
+            val forkSeenAddons = hashSetOf<String>()
             fun applySuccess(addonStreamGroups: List<AddonStreams>, isAllLoaded: Boolean) {
                 val orderedAddonStreams = StreamAutoPlaySelector.orderAddonStreams(
                     addonStreamGroups,
@@ -735,6 +747,19 @@ class StreamScreenViewModel @Inject constructor(
                 }
                 if (selectedAutoPlayStream != null) {
                     resolvedAutoPlayTarget = true
+                }
+                // Fork: which sources answered, and what the autoplay pick did with them.
+                val forkNew = addonStreamGroups.map { it.addonName }.filter { forkSeenAddons.add(it) }
+                if (forkNew.isNotEmpty() || isAllLoaded || selectedAutoPlayStream != null) {
+                    val forkPending = _uiState.value.sourceChips
+                        .filter { it.status == SourceChipStatus.LOADING && it.name !in forkSeenAddons }
+                        .map { "${it.name}(L${com.nuvio.tv.core.player.AutoPlayPriority.levelOf(it.name)})" }
+                    ForkStreamLog.mark(
+                        "RESULT new=$forkNew streams=${allStreams.size} allLoaded=$isAllLoaded " +
+                            "shouldAuto=$shouldAutoSelect binge=${earlyBingeGroupMatch != null} " +
+                            "pick=${selectedAutoPlayStream?.let { "${it.addonName}@${ForkStreamLog.host(it.getStreamUrl())}" }} " +
+                            "resolved=$resolvedAutoPlayTarget handled=$autoPlayHandledForSession pending=$forkPending"
+                    )
                 }
 
                 val currentFilter = _uiState.value.selectedAddonFilter?.takeIf { it in availableAddons }
@@ -1075,6 +1100,13 @@ class StreamScreenViewModel @Inject constructor(
                     hostInForeground = hostInForeground.value,
                     showDirectAutoPlayOverlay = _uiState.value.showDirectAutoPlayOverlay,
                     externalPlayerOverlayVisible = _uiState.value.externalPlayerOverlayVisible
+                )
+                ForkStreamLog.mark(
+                    "WATCHDOG 60s resolved=$resolvedAutoPlayTarget phantomStuck=$phantomStuck " +
+                        "directEnabled=$directAutoPlayFlowEnabledForSession foreground=${hostInForeground.value} " +
+                        "overlay=${_uiState.value.showDirectAutoPlayOverlay} " +
+                        "playbackInfo=${_uiState.value.autoPlayPlaybackInfo != null} autoPlayStream=${_uiState.value.autoPlayStream != null} " +
+                        "streams=${lastSuccessData?.sumOf { it.streams.size } ?: -1}"
                 )
                 if ((directAutoPlayFlowEnabledForSession && !resolvedAutoPlayTarget) || phantomStuck) {
                     Log.w(TAG, "Direct autoplay hard timeout reached; falling back to manual selection")

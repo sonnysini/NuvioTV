@@ -1450,6 +1450,13 @@ open class MainActivity : ComponentActivity() {
     private fun captureLaunchIntent(intent: Intent?) {
         val contentId = intent?.getStringExtra("contentId") ?: return
         val launchMode = intent.getStringExtra("launchMode") ?: return
+        // Fork (sonnysini): what an external launcher (My Launcher) asked for (log only).
+        android.util.Log.i(
+            "ForkLaunch",
+            "INTENT mode=$launchMode contentId=$contentId type=${intent.getStringExtra("contentType")} " +
+                "videoId=${intent.getStringExtra("videoId")} season=${intent.extras?.get("season")} " +
+                "episode=${intent.extras?.get("episode")} from=${referrer?.host}"
+        )
         if (launchMode != "stream") return
         pendingLaunchIntent.value = intent
     }
