@@ -319,6 +319,12 @@ internal class PlayerPlaybackAnalyticsDiagnostics {
         renderedFirstFrameCount += 1
         if (firstFrameElapsedMs == null) {
             firstFrameElapsedMs = (SystemClock.elapsedRealtime() - sessionStartedAtElapsedMs).coerceAtLeast(0L)
+            // Fork (sonnysini): time to the first frame, from the player and from the click.
+            android.util.Log.i(
+                "ForkPlay",
+                "FIRST_FRAME playerMs=$firstFrameElapsedMs clickMs=${launchStartedAtElapsedMs?.let { SystemClock.elapsedRealtime() - it } ?: -1} " +
+                    "host=$traceHost engine=$traceEngine"
+            )
         }
         record(name = "rendered_first_frame", eventTime = eventTime)
     }

@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -147,6 +148,19 @@ sealed interface SourcePrefetchState {
     data object NotFound : SourcePrefetchState
 }
 
+/**
+ * Fork: the prepared links already shown in this app session, by "type|videoId". Coming back to
+ * a detail page whose link was ready shows the bolt and the badges at once, without the search
+ * animations; the live search still runs and replaces them (or removes them when the link died).
+ */
+internal object ForkPrefetchMemory {
+    private val ready = mutableStateMapOf<String, SourcePrefetchState.Ready>()
+    fun key(type: String, videoId: String) = "${type.lowercase()}|$videoId"
+    fun get(key: String): SourcePrefetchState.Ready? = ready[key]
+    fun put(key: String, value: SourcePrefetchState.Ready) { ready[key] = value }
+    fun remove(key: String) { ready.remove(key) }
+}
+
 private data class PrefetchTarget(
     val type: String,
     val videoId: String,
@@ -167,7 +181,24 @@ class SourcePrefetchViewModel @Inject constructor(
     private val serverStreams: ServerStreams
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow<SourcePrefetchState>(SourcePrefetchState.Hidden)
+    private val _state = object {
+        private val flow = MutableStateFlow<SourcePrefetchState>(SourcePrefetchState.Hidden)
+        val asFlow: StateFlow<SourcePrefetchState> get() = flow
+        var value: SourcePrefetchState
+            get() = flow.value
+            set(v) {
+                flow.value = v
+                // Fork: remember the shown link for this session, forget it when it is gone.
+                val t = target ?: return
+                val key = ForkPrefetchMemory.key(t.type, t.videoId)
+                when (v) {
+                    is SourcePrefetchState.Ready -> ForkPrefetchMemory.put(key, v)
+                    SourcePrefetchState.NotFound -> ForkPrefetchMemory.remove(key)
+                    else -> Unit
+                }
+            }
+        fun asStateFlow() = asFlow
+    }
     val state: StateFlow<SourcePrefetchState> = _state.asStateFlow()
 
     private var target: PrefetchTarget? = null
@@ -479,6 +510,7 @@ class SourcePrefetchViewModel @Inject constructor(
                 }
                 pendingReady = null
                 prewarmDone = false
+                target?.let { ForkPrefetchMemory.remove(ForkPrefetchMemory.key(it.type, it.videoId)) }
                 val t = target ?: return@launch
                 job?.cancel()
                 job = viewModelScope.launch { run(t) }
@@ -527,6 +559,10 @@ private const val BACKUP_SOURCES = 4
 private const val PREWARM_TIMEOUT_MS = 10_000L
 /** Height of the badge row (the stream list's chip height). */
 private val BADGE_ROW_HEIGHT = 20.dp
+/** Same gap as between the title logo and the hero actions (upstream logo bottom padding, spacing.lg). */
+private val BADGE_ROW_TOP = 16.dp
+/** Extra room under the badges: with the upstream 16dp spacer the director line sits 20dp below. */
+private val BADGE_ROW_BOTTOM = 4.dp
 
 @Composable
 fun SourcePrefetchInfo(
@@ -544,10 +580,14 @@ fun SourcePrefetchInfo(
     }
     val state by viewModel.state.collectAsStateWithLifecycle()
     if (!enabled) return
+    // Fork: a link already prepared in this session shows the bolt straight away.
+    val remembered = ForkPrefetchMemory.get(ForkPrefetchMemory.key(type, videoId))
     when (state) {
-        is SourcePrefetchState.Searching -> PrefetchButton(ready = false, modifier = modifier)
         is SourcePrefetchState.Ready -> PrefetchButton(ready = true, modifier = modifier)
-        SourcePrefetchState.Hidden, SourcePrefetchState.NotFound -> Unit
+        is SourcePrefetchState.Searching, SourcePrefetchState.Hidden ->
+            if (remembered != null) PrefetchButton(ready = true, modifier = modifier)
+            else if (state is SourcePrefetchState.Searching) PrefetchButton(ready = false, modifier = modifier)
+        SourcePrefetchState.NotFound -> Unit
     }
 }
 
@@ -560,23 +600,35 @@ fun SourcePrefetchInfo(
 @Composable
 fun sourcePrefetchBadgeSpace(
     enabled: Boolean,
+    type: String,
+    videoId: String,
     viewModel: SourcePrefetchViewModel = hiltViewModel()
 ): Dp {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    return if (enabled && state is SourcePrefetchState.Ready) BADGE_ROW_HEIGHT + NuvioTheme.spacing.md else 0.dp
+    // Fork: a link already prepared in this session keeps its room from the first frame, so the
+    // hero does not grow again (upstream animates its height only when the target changes).
+    val remembered = ForkPrefetchMemory.get(ForkPrefetchMemory.key(type, videoId))
+    val show = state is SourcePrefetchState.Ready ||
+        (remembered != null && state != SourcePrefetchState.NotFound)
+    return if (enabled && show) BADGE_ROW_HEIGHT + BADGE_ROW_TOP + BADGE_ROW_BOTTOM else 0.dp
 }
 
 /** The prepared stream's quality badges and size, between the hero actions and the director line. */
 @Composable
 fun SourcePrefetchBadges(
     space: Dp,
+    type: String,
+    videoId: String,
     viewModel: SourcePrefetchViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val ready = state as? SourcePrefetchState.Ready
+    val remembered = ForkPrefetchMemory.get(ForkPrefetchMemory.key(type, videoId))
+        ?.takeIf { state != SourcePrefetchState.NotFound }
+    val ready = state as? SourcePrefetchState.Ready ?: remembered
     var lastReady by remember { mutableStateOf<SourcePrefetchState.Ready?>(null) }
     if (ready != null) lastReady = ready
     val shown = ready ?: lastReady
+    // A remembered link starts fully visible: animateFloatAsState starts at its first target.
     val alpha by animateFloatAsState(
         targetValue = if (ready != null && space > 0.dp) 1f else 0f,
         animationSpec = tween(if (ready != null) 450 else 150, delayMillis = if (ready != null) 250 else 0),
@@ -586,7 +638,7 @@ fun SourcePrefetchBadges(
     Box(
         modifier = Modifier
             .height(space)
-            .padding(top = NuvioTheme.spacing.md)
+            .padding(top = BADGE_ROW_TOP, bottom = BADGE_ROW_BOTTOM)
             .graphicsLayer { this.alpha = alpha },
         contentAlignment = Alignment.CenterStart
     ) {
