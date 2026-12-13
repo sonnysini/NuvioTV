@@ -1,6 +1,10 @@
 package com.nuvio.tv.ui.screens.detail
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -121,9 +125,9 @@ import kotlinx.coroutines.withContext
  * While the detail page is open the source search for the Play target starts in the
  * background, with exactly the parameters the stream screen will use, so the stream
  * screen joins the running (or finished) search of [StreamRepository] instead of
- * starting a new one. A compact card in the top-right corner shows the progress and the
- * source autoplay would pick, with the native stream badges; then it folds into a round
- * button next to the hero actions. Only when autoplay is on.
+ * starting a new one. A round button next to the hero actions shows the progress; the
+ * picked source's badges appear above the Play button once its link is ready.
+ * Only when autoplay is on.
  * Leaving the page drops a search that is still running.
  *
  * Kept in its own file so upstream rebases stay simple.
@@ -480,40 +484,17 @@ class SourcePrefetchViewModel @Inject constructor(
 
 
 // ---------------------------------------------------------------------------------------------
-// UI: a compact card in the top-right corner shows the search and the picked source. A moment
-// after the pick the card folds into a circle and flies next to the hero actions, where it
-// becomes a round action button like the others. Focusing that button opens the card again.
-// The card lives in a non-focusable popup, so it never changes the D-pad navigation of the page.
+// UI: the search runs inside a round button at the end of the hero actions (spinner, then a
+// bolt once the link is prepared). When the link is ready the stream's quality badges and its
+// size appear between the title logo and the Play button: the hero is bottom-aligned, so the
+// logo moves up and the buttons stay where they are. Nothing here takes focus.
 // ---------------------------------------------------------------------------------------------
 
-private val CardHeight = 56.dp
-private val CardMarginEnd = 32.dp
-private val CardMarginTop = 20.dp
-private val CardGlass = Color(0xFF1C1C1E).copy(alpha = 0.72f)
-private val CheckGreen = Color(0xFF4CAF50)
-private const val READY_HOLD_MS = 2500L
-private const val COLLAPSE_MS = 350
-private const val FLY_MS = 600
-private const val NOT_FOUND_HOLD_MS = 3000L
 /** Backup sources checked after the first one; up to twice as many checks when some turn out dead. */
 private const val BACKUP_SOURCES = 4
 private const val PREWARM_TIMEOUT_MS = 10_000L
-
-private enum class Phase { Card, Collapse, Fly, Landed, Gone }
-
-/**
- * Titles whose card already folded into the hero button during this app session, with the last
- * source shown: opening the title again shows the button at once, while the new page checks the
- * link again in the background.
- */
-private object LandedTargets {
-    private val ready = java.util.concurrent.ConcurrentHashMap<String, SourcePrefetchState.Ready>()
-    fun contains(key: String) = ready.containsKey(key)
-    fun readyFor(key: String): SourcePrefetchState.Ready? = ready[key]
-    fun add(key: String, value: SourcePrefetchState.Ready) { ready[key] = value }
-}
-
-private fun mix(a: Float, b: Float, t: Float) = a + (b - a) * t
+/** The badges are drawn larger than in the stream list, to sit under a title logo. */
+private const val BADGE_SCALE = 1.5f
 
 @Composable
 fun SourcePrefetchInfo(
@@ -531,384 +512,97 @@ fun SourcePrefetchInfo(
     }
     val state by viewModel.state.collectAsStateWithLifecycle()
     if (!enabled) return
-
-    val targetKey = "$type|$videoId|$season|$episode"
-    // Process-wide: leaving the page and opening the same title again (a new back-stack entry,
-    // so rememberSaveable would start over) shows the button straight away, no fold again.
-    var phase by remember(targetKey) {
-        mutableStateOf(if (LandedTargets.contains(targetKey)) Phase.Landed else Phase.Card)
-    }
-    val progress = remember(targetKey) { Animatable(0f) }
-    var lastReady by remember(targetKey) { mutableStateOf(LandedTargets.readyFor(targetKey)) }
-    LaunchedEffect(state) {
-        (state as? SourcePrefetchState.Ready)?.let { ready ->
-            lastReady = ready
-            if (LandedTargets.contains(targetKey)) LandedTargets.add(targetKey, ready)
-        }
-    }
-    // Shown under the circle for a couple of frames before the popup goes away, so the landing
-    // never flashes an empty slot (popup and page are separate windows).
-    var buttonUnderCircle by remember(targetKey) { mutableStateOf(false) }
-
-    // Keyed on the kind of state, not the value: a Ready that only refreshes its badges must
-    // not restart (and freeze) the fold animation.
-    LaunchedEffect(targetKey, state::class) {
-        when (state) {
-            is SourcePrefetchState.Ready -> if (phase == Phase.Card) {
-                delay(READY_HOLD_MS)
-                phase = Phase.Collapse
-                progress.snapTo(0f)
-                progress.animateTo(1f, tween(COLLAPSE_MS, easing = FastOutSlowInEasing))
-                phase = Phase.Fly
-                progress.snapTo(0f)
-                progress.animateTo(1f, tween(FLY_MS, easing = FastOutSlowInEasing))
-                buttonUnderCircle = true
-                repeat(2) { withFrameNanos { } }
-                phase = Phase.Landed
-                lastReady?.let { LandedTargets.add(targetKey, it) }
-            }
-            SourcePrefetchState.NotFound -> if (phase == Phase.Card) {
-                delay(NOT_FOUND_HOLD_MS)
-                phase = Phase.Gone
-            } else if (phase == Phase.Landed) {
-                // The source remembered from the last visit is gone: no button.
-                lastReady = null
-            }
-            is SourcePrefetchState.Searching -> if (phase == Phase.Gone) phase = Phase.Card
-            SourcePrefetchState.Hidden -> Unit
-        }
-    }
-
-    var slotBounds by remember { mutableStateOf<Rect?>(null) }
-    var cardWidthPx by remember(targetKey) { mutableStateOf(0) }
-    var buttonFocused by remember { mutableStateOf(false) }
-    val landed = (phase == Phase.Landed || buttonUnderCircle) && lastReady != null
-
-    // The slot at the end of the hero actions: invisible and not focusable until the circle lands.
-    PrefetchButton(
-        visible = landed,
-        onFocusChanged = { buttonFocused = it },
-        modifier = modifier.onGloballyPositioned { slotBounds = it.boundsInWindow() }
-    )
-
-    val showOverlay = when (phase) {
-        Phase.Card -> state !is SourcePrefetchState.Hidden
-        Phase.Collapse, Phase.Fly -> true
-        Phase.Landed -> buttonFocused
-        Phase.Gone -> false
-    }
-    if (!showOverlay) return
-
-    val configuration = LocalConfiguration.current
-    Popup(
-        popupPositionProvider = WindowOriginPositionProvider,
-        properties = PopupProperties(focusable = false, clippingEnabled = false)
-    ) {
-        Box(Modifier.size(configuration.screenWidthDp.dp, configuration.screenHeightDp.dp)) {
-            when (phase) {
-                Phase.Card -> AnimatedContent(
-                    targetState = state,
-                    contentKey = { it::class },
-                    transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = CardMarginTop, end = CardMarginEnd)
-                        .onSizeChanged { cardWidthPx = it.width },
-                    label = "source_prefetch_card"
-                ) { current -> CardFor(current) }
-
-                Phase.Collapse, Phase.Fly -> FoldingCircle(
-                    phase = phase,
-                    t = progress.value,
-                    slot = slotBounds,
-                    ready = lastReady,
-                    cardWidthPx = cardWidthPx
-                )
-
-                Phase.Landed -> {
-                    val slot = slotBounds
-                    val ready = lastReady
-                    if (slot != null && ready != null) {
-                        ReopenedCard(slot = slot, ready = ready)
-                    }
-                }
-
-                Phase.Gone -> Unit
-            }
-        }
-    }
-}
-
-private object WindowOriginPositionProvider : PopupPositionProvider {
-    override fun calculatePosition(
-        anchorBounds: IntRect,
-        windowSize: IntSize,
-        layoutDirection: LayoutDirection,
-        popupContentSize: IntSize
-    ): IntOffset = IntOffset.Zero
-}
-
-@Composable
-private fun CardFor(state: SourcePrefetchState) {
     when (state) {
-        SourcePrefetchState.Hidden -> Box(Modifier.size(0.dp))
-        is SourcePrefetchState.Searching -> PrefetchCard(
-            indicator = { PrefetchSpinner() },
-            title = if (state.preparing) "Preparo il flusso…" else "Cerco fonti…",
-            subtitle = state.level?.let { "Livello $it" }
-        )
-        is SourcePrefetchState.Ready -> PrefetchCard(
-            indicator = { CheckBubble(fill = CheckGreen, size = 28.dp) },
-            title = readyTitle(state),
-            subtitle = null,
-            ready = state
-        )
-        SourcePrefetchState.NotFound -> PrefetchCard(
-            indicator = null,
-            title = "Nessuna fonte per l'autoplay",
-            subtitle = null
-        )
-    }
-}
-
-private fun readyTitle(state: SourcePrefetchState.Ready): String = listOfNotNull(
-    state.sourceName,
-    state.fileSizeBytes?.takeIf { state.showFileSizeBadge }?.let(::formatFileSize)
-).joinToString("  ·  ")
-
-@Composable
-private fun PrefetchCard(
-    indicator: (@Composable () -> Unit)?,
-    title: String,
-    subtitle: String?,
-    ready: SourcePrefetchState.Ready? = null,
-    modifier: Modifier = Modifier,
-    background: Color = CardGlass,
-    startPadding: Dp = NuvioTheme.spacing.lg,
-    textAlpha: Float = 1f,
-    height: Dp = CardHeight
-) {
-    // Pill shape: it folds naturally into the round hero button.
-    Row(
-        modifier = modifier
-            .height(height)
-            .clip(RoundedCornerShape(percent = 50))
-            .background(background)
-            .padding(start = startPadding, end = NuvioTheme.spacing.xl),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
-    ) {
-        indicator?.invoke()
-        Column(
-            modifier = Modifier
-                .widthIn(max = 560.dp)
-                .graphicsLayer { alpha = textAlpha },
-            verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xxs)
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = NuvioTheme.colors.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (subtitle != null) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = NuvioTheme.colors.TextSecondary,
-                    maxLines = 1
-                )
-            }
-            if (ready != null && ready.badges.isNotEmpty()) {
-                // File size is in the title line, so it is never cut off by many badges.
-                // StreamBadgeChips fills the available width; measured unbounded here so the
-                // pill is as wide as its badges (capped by the column's max width).
-                StreamBadgeChips(
-                    badges = ready.badges,
-                    showFileSizeBadge = false,
-                    animate = true,
-                    modifier = Modifier
-                        .layout { measurable, constraints ->
-                            val placeable = measurable.measure(
-                                constraints.copy(minWidth = 0, maxWidth = Constraints.Infinity)
-                            )
-                            val width = placeable.width.coerceAtMost(constraints.maxWidth)
-                            layout(width, placeable.height) { placeable.place(0, 0) }
-                        }
-                        .clipToBounds()
-                )
-            }
-        }
+        is SourcePrefetchState.Searching -> PrefetchButton(ready = false, modifier = modifier)
+        is SourcePrefetchState.Ready -> PrefetchButton(ready = true, modifier = modifier)
+        SourcePrefetchState.Hidden, SourcePrefetchState.NotFound -> Unit
     }
 }
 
 /**
- * The card folding into a circle (Collapse) and the circle flying into the hero slot (Fly).
- * Green check only while the card is open ("found"): while folding the green fades and the
- * check turns into a white bolt ("stream ready"), so it can't be mistaken for the hero's
- * own library check and lands with the look of the other hero icons.
+ * The prepared stream's badges and size, shown above the hero actions once the link is ready.
+ * Shares the page's [SourcePrefetchViewModel] with [SourcePrefetchInfo].
  */
 @Composable
-private fun FoldingCircle(
-    phase: Phase,
-    t: Float,
-    slot: Rect?,
-    ready: SourcePrefetchState.Ready?,
-    cardWidthPx: Int
+fun SourcePrefetchBadges(
+    enabled: Boolean,
+    viewModel: SourcePrefetchViewModel = hiltViewModel()
 ) {
-    val density = LocalDensity.current
-    val configuration = LocalConfiguration.current
-    val buttonBg = NuvioTheme.colors.BackgroundCard
-    val startPad = NuvioTheme.spacing.lg
-    with(density) {
-        val screenW = configuration.screenWidthDp.dp.toPx()
-        val cardH = CardHeight.toPx()
-        val cardRight = screenW - CardMarginEnd.toPx()
-        val cardTop = CardMarginTop.toPx()
-        val startCenterX = cardRight - cardH / 2f
-        val startCenterY = cardTop + cardH / 2f
-
-        if (phase == Phase.Collapse) {
-            // The card keeps its right edge and shrinks to a circle; text fades out first,
-            // the check slides to the centre, loses its green and turns into the bolt.
-            val fullW = if (cardWidthPx > 0) cardWidthPx.toFloat() else cardH
-            val w = mix(fullW, cardH, t)
-            Box(
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val ready = (state as? SourcePrefetchState.Ready)?.takeIf { enabled }
+    var lastReady by remember { mutableStateOf<SourcePrefetchState.Ready?>(null) }
+    if (ready != null) lastReady = ready
+    AnimatedVisibility(
+        visible = ready != null,
+        enter = expandVertically(tween(450, easing = FastOutSlowInEasing), expandFrom = Alignment.Bottom) +
+            fadeIn(tween(300, delayMillis = 250)),
+        exit = shrinkVertically(tween(300)) + fadeOut(tween(200))
+    ) {
+        val shown = ready ?: lastReady ?: return@AnimatedVisibility
+        val chipHeight = 20.dp * BADGE_SCALE
+        Box(
+            modifier = Modifier
+                .padding(bottom = NuvioTheme.spacing.md)
+                .height(chipHeight)
+        ) {
+            StreamBadgeChips(
+                badges = shown.badges,
+                fileSizeBytes = shown.fileSizeBytes,
+                showFileSizeBadge = shown.showFileSizeBadge,
+                animate = true,
                 modifier = Modifier
-                    .offset { IntOffset((cardRight - w).toInt(), cardTop.toInt()) }
-                    .size(w.toDp(), CardHeight)
-                    .clip(RoundedCornerShape(percent = 50))
-                    .background(lerp(CardGlass, buttonBg, t))
-            ) {
-                PrefetchCard(
-                    indicator = { CheckBubble(fill = lerp(CheckGreen, Color.Transparent, t), size = 28.dp, bolt = t) },
-                    title = ready?.let(::readyTitle).orEmpty(),
-                    subtitle = null,
-                    ready = ready,
-                    background = Color.Transparent,
-                    startPadding = mix(startPad.toPx(), (cardH - 28.dp.toPx()) / 2f, t).toDp(),
-                    textAlpha = (1f - t * 2.5f).coerceIn(0f, 1f),
-                    modifier = Modifier.wrapContentWidth(Alignment.Start, unbounded = true)
-                )
-            }
-        } else {
-            val tx = slot?.center?.x ?: startCenterX
-            val ty = slot?.center?.y ?: startCenterY
-            val size = mix(cardH, NuvioTheme.spacing.xxxl.toPx(), t)
-            val cx = mix(startCenterX, tx, t)
-            val cy = mix(startCenterY, ty, t)
-            Box(
-                modifier = Modifier
-                    .offset { IntOffset((cx - size / 2f).toInt(), (cy - size / 2f).toInt()) }
-                    .size(size.toDp())
-                    .clip(CircleShape)
-                    .background(buttonBg),
-                contentAlignment = Alignment.Center
-            ) {
-                CheckBubble(fill = Color.Transparent, size = mix(28f, 34f, t).dp, bolt = 1f)
-            }
+                    .layout { measurable, constraints ->
+                        // Laid out at the native chip size, drawn BADGE_SCALE times larger from the left edge.
+                        val placeable = measurable.measure(
+                            constraints.copy(
+                                minWidth = 0,
+                                maxWidth = (constraints.maxWidth / BADGE_SCALE).toInt(),
+                                minHeight = 0
+                            )
+                        )
+                        layout(constraints.maxWidth, (placeable.height * BADGE_SCALE).toInt()) {
+                            placeable.placeWithLayer(0, ((placeable.height * (BADGE_SCALE - 1f)) / 2f).toInt()) {
+                                scaleX = BADGE_SCALE
+                                scaleY = BADGE_SCALE
+                                transformOrigin = TransformOrigin(0f, 0.5f)
+                            }
+                        }
+                    }
+            )
         }
     }
 }
 
-/** Opened again while the landed button has focus: grows to the right of the button. */
-@Composable
-private fun ReopenedCard(slot: Rect, ready: SourcePrefetchState.Ready) {
-    val density = LocalDensity.current
-    val gap = with(density) { NuvioTheme.spacing.md.toPx() }
-    val pillHeight = NuvioTheme.spacing.xxxl
-    val cardH = with(density) { pillHeight.toPx() }
-    val reveal = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { reveal.animateTo(1f, tween(260, easing = FastOutSlowInEasing)) }
-    PrefetchCard(
-        indicator = null,
-        title = readyTitle(ready),
-        subtitle = null,
-        ready = ready,
-        height = pillHeight,
-        startPadding = NuvioTheme.spacing.xl,
-        modifier = Modifier
-            .offset { IntOffset((slot.right + gap).toInt(), (slot.center.y - cardH / 2f).toInt()) }
-            .graphicsLayer {
-                alpha = reveal.value
-                scaleX = mix(0.85f, 1f, reveal.value)
-                transformOrigin = TransformOrigin(0f, 0.5f)
-            }
-    )
-}
-
-/** The landed button, styled like the hero's own round action buttons. */
+/** Round button styled like the hero's own: a spinner while searching, a bolt once ready. */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun PrefetchButton(visible: Boolean, onFocusChanged: (Boolean) -> Unit, modifier: Modifier) {
+private fun PrefetchButton(ready: Boolean, modifier: Modifier) {
     IconButton(
         onClick = {},
         modifier = modifier
             .size(NuvioTheme.spacing.xxxl)
-            .graphicsLayer { alpha = if (visible) 1f else 0f }
-            .focusProperties {
-                canFocus = visible
-                up = FocusRequester.Cancel
-            }
-            .onFocusChanged { onFocusChanged(it.isFocused) },
+            .focusProperties { canFocus = false },
         colors = IconButtonDefaults.colors(
             containerColor = NuvioTheme.colors.BackgroundCard,
-            focusedContainerColor = NuvioTheme.colors.Secondary,
-            contentColor = NuvioTheme.colors.TextPrimary,
-            focusedContentColor = NuvioTheme.colors.OnSecondary
-        ),
-        border = IconButtonDefaults.border(
-            focusedBorder = Border(
-                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-                shape = CircleShape
-            )
+            contentColor = NuvioTheme.colors.TextPrimary
         ),
         shape = IconButtonDefaults.shape(shape = CircleShape)
     ) {
-        Icon(
-            imageVector = Icons.Default.Bolt,
-            contentDescription = "Fonte pronta",
-            modifier = Modifier.size(NuvioTheme.spacing.xl)
-        )
-    }
-}
-
-@Composable
-private fun CheckBubble(fill: Color, size: Dp, bolt: Float = 0f) {
-    Box(
-        modifier = Modifier
-            .size(size)
-            .background(fill, CircleShape),
-        contentAlignment = Alignment.Center
-    ) {
-        // Cross-fade check -> bolt (bolt = 0 check only, 1 bolt only).
-        if (bolt < 1f) {
-            Icon(
-                imageVector = Icons.Default.Check,
-                contentDescription = null,
-                tint = Color.White.copy(alpha = 1f - bolt),
-                modifier = Modifier.size(size * 0.72f)
-            )
+        AnimatedContent(
+            targetState = ready,
+            transitionSpec = { (fadeIn(tween(250)) + scaleIn(tween(300), initialScale = 0.4f)) togetherWith fadeOut(tween(150)) },
+            label = "prefetch_button"
+        ) { isReady ->
+            if (isReady) {
+                Icon(
+                    imageVector = Icons.Default.Bolt,
+                    contentDescription = "Fonte pronta",
+                    modifier = Modifier.size(NuvioTheme.spacing.xl)
+                )
+            } else {
+                PrefetchSpinner()
+            }
         }
-        if (bolt > 0f) {
-            Icon(
-                imageVector = Icons.Default.Bolt,
-                contentDescription = null,
-                tint = Color.White.copy(alpha = bolt),
-                modifier = Modifier.size(size * 0.8f)
-            )
-        }
-    }
-}
-
-/** Same rounding as the stream list's size badge. */
-private fun formatFileSize(bytes: Long): String {
-    val gib = bytes.toDouble() / (1024.0 * 1024.0 * 1024.0)
-    return if (gib >= 1.0) {
-        "${kotlin.math.round(gib * 10.0) / 10.0} GB"
-    } else {
-        "${kotlin.math.round(bytes.toDouble() / (1024.0 * 1024.0)).toInt()} MB"
     }
 }
 
@@ -932,4 +626,3 @@ private fun PrefetchSpinner() {
         )
     }
 }
-
