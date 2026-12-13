@@ -2836,10 +2836,15 @@ private fun MetaDetailsContent(
                                 enabled = isPlayEnabled && !shufflePoolEmpty
                             )
                         },
+                        forkAboveActions = { SourcePrefetchBadges(enabled = isPlayEnabled && !shufflePoolEmpty) },
+                        forkLogoModifier = com.nuvio.tv.ui.screens.player.ForkLogoHandoff.trackDetailLogo(),
                         meta = meta,
                         nextEpisode = nextEpisode,
                         nextToWatch = nextToWatch,
-                        onPlayClick = { if (shufflePoolEmpty) showRandomEpisodeOverlay = true else heroPlayClick() },
+                        onPlayClick = {
+                            if (shufflePoolEmpty) showRandomEpisodeOverlay = true
+                            else { com.nuvio.tv.ui.screens.player.ForkLogoHandoff.arm(); heroPlayClick() }
+                        },
                         isPlayEnabled = shufflePoolEmpty || isPlayEnabled,
                         onPlayLongPress = if (!shufflePoolEmpty && isPlayEnabled && (showManualPlayOption || nextToWatch?.isResume == true)) {
                             { showHeroPlayOptionsDialog = true }
