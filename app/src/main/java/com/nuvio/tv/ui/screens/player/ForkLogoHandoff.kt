@@ -68,6 +68,8 @@ object ForkLogoHandoff {
         if (from == null) return Modifier
         var target by remember { mutableStateOf<Rect?>(null) }
         val progress = remember { Animatable(0f) }
+        // Hidden until the flight starts: before the image size is known the start box would be wrong.
+        var started by remember { mutableStateOf(false) }
         val aspectState = remember { mutableStateOf(aspect) }
         aspectState.value = aspect
         LaunchedEffect(target != null) {
@@ -79,6 +81,7 @@ object ForkLogoHandoff {
             if (flightStartedAt == 0L) flightStartedAt = now
             val done = ((now - flightStartedAt).toFloat() / FLY_MS).coerceIn(0f, 1f)
             progress.snapTo(done)
+            started = true
             val left = ((1f - done) * FLY_MS).toInt()
             if (left > 0) progress.animateTo(1f, tween(left, easing = LinearEasing))
             spend()
@@ -87,7 +90,7 @@ object ForkLogoHandoff {
             .onGloballyPositioned { if (target == null) target = it.boundsInWindow() }
             .graphicsLayer {
                 val to = target
-                if (to == null) {
+                if (to == null || !started) {
                     alpha = 0f
                     return@graphicsLayer
                 }
