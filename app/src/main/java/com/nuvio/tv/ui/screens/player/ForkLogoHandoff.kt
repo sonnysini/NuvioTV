@@ -5,6 +5,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -15,96 +18,131 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Fork: the title logo flies from the detail page into the loading screen.
  *
- * The detail page keeps the window bounds of its logo; pressing Play arms the hand-off. The next
- * loading screen (stream screen or player) that shows the logo within [ARM_WINDOW_MS] takes those
- * bounds and moves its centred logo from there to its own place, then keeps its usual pulse.
- * With autoplay the stream screen shows its loading screen for a split second before the player:
- * the hand-off is spent only by a flight that finishes, so the player's loading screen gets it.
+ * Between the detail page and the player the app shows up to three loading screens (stream
+ * screen, then the player's), each fading in with its own logo. Animating inside them made the
+ * logo blink and jump. Instead one logo flies on a layer above every screen ([FlightLayer], drawn
+ * by the app root): from where the detail page draws it to the centred box where every loading
+ * screen draws its logo. While it flies the detail page and the loading screens hide their own
+ * logo; once landed it stays while the loading screen's logo fades in underneath, then fades out.
  */
 object ForkLogoHandoff {
-    private const val ARM_WINDOW_MS = 4_000L
     private const val FLY_MS = 600
+    /** The loading screen's logo fades in 400 + 700 ms after it appears: hand over after that. */
+    private const val HOLD_AFTER_PLAY_MS = 1_400L
+    private const val FADE_OUT_MS = 300
+    private const val IMAGE_WAIT_MS = 250L
 
-    @Volatile private var bounds: Rect? = null
-    @Volatile private var armedAt: Long = 0L
-    @Volatile private var flightStartedAt: Long = 0L
+    /** Loading screen logo box, centred in the window (LoadingOverlay). */
+    private val TargetWidth = 320.dp
+    private val TargetHeight = 180.dp
 
-    /** Detail page: remembers where its logo is drawn (the logo box, content aligned to the start). */
-    fun trackDetailLogo(): Modifier = Modifier.onGloballyPositioned { bounds = it.boundsInWindow() }
+    private class Flight(val from: Rect, val logoUrl: String, val armedAt: Long)
+
+    @Volatile private var detailBounds: Rect? = null
+    private var flight by mutableStateOf<Flight?>(null)
+    /** True from Play until the flying logo has landed: the screens' own logos stay hidden. */
+    private var inFlight by mutableStateOf(false)
+
+    /** Detail page logo: remembers where it is drawn, hidden while its copy flies away. */
+    fun trackDetailLogo(): Modifier = Modifier
+        .onGloballyPositioned { detailBounds = it.boundsInWindow() }
+        .graphicsLayer { alpha = if (inFlight) 0f else 1f }
 
     /** Detail page: Play was pressed. */
-    fun arm() {
-        armedAt = SystemClock.elapsedRealtime()
-        flightStartedAt = 0L
+    fun arm(logoUrl: String?) {
+        val from = detailBounds ?: return
+        if (logoUrl.isNullOrBlank()) return
+        flight = Flight(from, logoUrl, SystemClock.elapsedRealtime())
+        inFlight = true
     }
 
-    /** Loading screen: the detail logo bounds, if Play was pressed a moment ago and no flight finished since. */
-    fun take(): Rect? {
-        val at = armedAt
-        if (at == 0L || SystemClock.elapsedRealtime() - at > ARM_WINDOW_MS) return null
-        return bounds
-    }
+    /** Loading screen logo box: hidden while the flying logo has not landed. */
+    fun loadingLogo(): Modifier = Modifier.graphicsLayer { alpha = if (inFlight) 0f else 1f }
 
-    private fun spend() {
-        armedAt = 0L
-    }
-
-    /**
-     * Loading screen logo box (content centred): starts drawn over [from] and moves into place.
-     * [aspect] is the logo image's width / height, null until the image is loaded.
-     */
+    /** Drawn once by the app root, above every screen. */
     @Composable
-    fun flyIn(from: Rect?, aspect: Float?): Modifier {
-        if (from == null) return Modifier
-        var target by remember { mutableStateOf<Rect?>(null) }
-        val progress = remember { Animatable(0f) }
-        // Hidden until the flight starts: before the image size is known the start box would be wrong.
-        var started by remember { mutableStateOf(false) }
-        val aspectState = remember { mutableStateOf(aspect) }
-        aspectState.value = aspect
-        LaunchedEffect(target != null) {
-            if (target == null) return@LaunchedEffect
-            // Wait a moment for the image size, so start and end match the drawn logo.
-            withTimeoutOrNull(300) { snapshotFlow { aspectState.value }.first { it != null } }
-            // One flight across loading screens: a later screen picks up where the previous one was.
-            val now = SystemClock.elapsedRealtime()
-            if (flightStartedAt == 0L) flightStartedAt = now
-            val done = ((now - flightStartedAt).toFloat() / FLY_MS).coerceIn(0f, 1f)
-            progress.snapTo(done)
-            started = true
-            val left = ((1f - done) * FLY_MS).toInt()
-            if (left > 0) progress.animateTo(1f, tween(left, easing = LinearEasing))
-            spend()
-        }
-        return Modifier
-            .onGloballyPositioned { if (target == null) target = it.boundsInWindow() }
-            .graphicsLayer {
-                val to = target
-                if (to == null || !started) {
-                    alpha = 0f
-                    return@graphicsLayer
+    fun FlightLayer() {
+        val current = flight ?: return
+        val density = LocalDensity.current
+        val progress = remember(current) { Animatable(0f) }
+        val layerAlpha = remember(current) { Animatable(0f) }
+        var aspect by remember(current) { mutableStateOf<Float?>(null) }
+        var window by remember { mutableStateOf<Size?>(null) }
+
+        LaunchedEffect(current) {
+            try {
+                // The image is in Coil's cache from the detail page: wait a moment for its size.
+                withTimeoutOrNull(IMAGE_WAIT_MS) { snapshotFlow { aspect }.first { it != null } }
+                layerAlpha.snapTo(1f)
+                progress.animateTo(1f, tween(FLY_MS, easing = LinearEasing))
+                inFlight = false
+                val holdLeft = HOLD_AFTER_PLAY_MS - (SystemClock.elapsedRealtime() - current.armedAt)
+                if (holdLeft > 0) delay(holdLeft)
+                layerAlpha.animateTo(0f, tween(FADE_OUT_MS))
+            } finally {
+                if (flight === current) {
+                    inFlight = false
+                    flight = null
                 }
-                val ratio = aspectState.value ?: (from.width / from.height)
-                val start = fit(from, ratio, alignStart = true)
-                val end = fit(to, ratio, alignStart = false)
-                val t = FastOutSlowInEasing.transform(progress.value)
-                val scale = lerp(start.width / end.width, 1f, t)
-                transformOrigin = TransformOrigin.Center
-                scaleX = scale
-                scaleY = scale
-                translationX = lerp(start.center.x - end.center.x, 0f, t)
-                translationY = lerp(start.center.y - end.center.y, 0f, t)
             }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { window = Size(it.size.width.toFloat(), it.size.height.toFloat()) }
+        ) {
+            val win = window ?: return@Box
+            val boxW = with(density) { TargetWidth.toPx() }
+            val boxH = with(density) { TargetHeight.toPx() }
+            AsyncImage(
+                model = current.logoUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                onSuccess = { success ->
+                    val s = success.painter.intrinsicSize
+                    if (s.width > 0f && s.height > 0f) aspect = s.width / s.height
+                },
+                modifier = Modifier
+                    .size(TargetWidth, TargetHeight)
+                    .graphicsLayer {
+                        val ratio = aspect
+                        if (ratio == null) {
+                            alpha = 0f
+                            return@graphicsLayer
+                        }
+                        val box = Rect(Offset(0f, 0f), Size(boxW, boxH))
+                        val target = Rect(Offset((win.width - boxW) / 2f, (win.height - boxH) / 2f), Size(boxW, boxH))
+                        val drawnHere = fit(box, ratio, alignStart = false)
+                        val start = fit(current.from, ratio, alignStart = true)
+                        val end = fit(target, ratio, alignStart = false)
+                        val t = FastOutSlowInEasing.transform(progress.value)
+                        val scale = lerp(start.width, end.width, t) / drawnHere.width
+                        transformOrigin = TransformOrigin.Center
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = lerp(start.center.x, end.center.x, t) - box.center.x
+                        translationY = lerp(start.center.y, end.center.y, t) - box.center.y
+                        alpha = layerAlpha.value
+                    }
+            )
+        }
     }
 
     /** Where ContentScale.Fit draws an image of [ratio] inside [box]. */
@@ -117,7 +155,7 @@ object ForkLogoHandoff {
         }
         val left = if (alignStart) box.left else box.center.x - w / 2f
         val top = box.center.y - h / 2f
-        return Rect(Offset(left, top), androidx.compose.ui.geometry.Size(w, h))
+        return Rect(Offset(left, top), Size(w, h))
     }
 
     private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t

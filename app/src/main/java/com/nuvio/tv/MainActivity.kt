@@ -1337,6 +1337,7 @@ open class MainActivity : ComponentActivity() {
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
+                            com.nuvio.tv.ui.screens.player.ForkLogoHandoff.FlightLayer() // fork
 
 
                             val isTrailerPlaying by trailerPlayerPool.isTrailerPlaying.collectAsState()
