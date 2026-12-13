@@ -156,14 +156,11 @@ fun LoadingOverlay(
                             ),
                             label = "loadingLogoFill"
                         )
-                        // Fork: the logo flies in from the detail page (see ForkLogoHandoff).
-                        val forkLogoFrom = remember { ForkLogoHandoff.take() }
-                        var forkLogoAspect by remember { mutableStateOf<Float?>(null) }
                         Box(
                             modifier = Modifier
                                 .width(320.dp)
                                 .height(180.dp)
-                                .then(ForkLogoHandoff.flyIn(forkLogoFrom, forkLogoAspect))
+                                .then(ForkLogoHandoff.loadingLogo()) // fork: hidden while the detail logo flies in
                         ) {
                             // Base layer: semi-transparent logo (always visible).
                             // When the fill effect is active we hold a steady low
@@ -172,10 +169,6 @@ fun LoadingOverlay(
                                 model = logoRequest,
                                 contentDescription = stringResource(R.string.cd_loading_logo),
                                 onError = { logoLoadFailed = true },
-                                onSuccess = { success ->
-                                    val size = success.painter.intrinsicSize
-                                    if (size.width > 0f && size.height > 0f) forkLogoAspect = size.width / size.height
-                                },
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .graphicsLayer {
