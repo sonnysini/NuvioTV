@@ -143,7 +143,9 @@ fun HeroContentSection(
     onPlayFocusRestored: () -> Unit = {},
     onShowFullDescription: () -> Unit = {},
     onTruncationChanged: (Boolean) -> Unit = {},
-    forkHeroActionsEnd: @Composable () -> Unit = {}
+    forkHeroActionsEnd: @Composable () -> Unit = {},
+    forkAboveActions: @Composable () -> Unit = {},
+    forkLogoModifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val isSeriesApi = remember(meta.apiType) {
@@ -244,7 +246,8 @@ fun HeroContentSection(
                         .height(logoHeight)
                         .fillMaxWidth(logoMaxWidth)
                         .padding(bottom = logoBottomPadding)
-                        .graphicsLayer { alpha = logoHideAlpha },
+                        .graphicsLayer { alpha = logoHideAlpha }
+                        .then(forkLogoModifier),
                     contentScale = ContentScale.Fit,
                     alignment = Alignment.CenterStart
                 )
@@ -294,6 +297,7 @@ fun HeroContentSection(
                         compositingStrategy = CompositingStrategy.ModulateAlpha
                     }
                 ) {
+                    forkAboveActions()
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md),
                         verticalAlignment = Alignment.CenterVertically
