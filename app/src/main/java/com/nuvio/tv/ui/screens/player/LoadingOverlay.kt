@@ -225,7 +225,6 @@ fun LoadingOverlay(
                     }
 
                 }
-                com.nuvio.tv.ui.screens.detail.ForkPlayPrefetch.LoadingBadges() // fork: quality badges under the logo
 
                 // The horizontal progress bar is suppressed when the show logo
                 // is acting as the fill indicator. The text message stays visible.

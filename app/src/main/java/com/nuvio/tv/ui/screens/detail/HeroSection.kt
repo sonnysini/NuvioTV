@@ -46,6 +46,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -136,7 +137,9 @@ fun HeroContentSection(
     onPlayFocusRestored: () -> Unit = {},
     onShowFullDescription: () -> Unit = {},
     onTruncationChanged: (Boolean) -> Unit = {},
-    forkHeroActionsEnd: @Composable () -> Unit = {}
+    forkHeroActionsEnd: @Composable () -> Unit = {},
+    forkBelowActions: @Composable () -> Unit = {},
+    forkExtraHeight: Dp = 0.dp
 ) {
     val context = LocalContext.current
     val isSeriesApi = remember(meta.apiType) {
@@ -195,7 +198,7 @@ fun HeroContentSection(
     // on screens taller than the hero (lower-density TV boxes).
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
     val heroHeight by animateDpAsState(
-        targetValue = if (isTrailerPlaying) maxOf(540.dp, screenHeight) else 540.dp,
+        targetValue = (if (isTrailerPlaying) maxOf(540.dp, screenHeight) else 540.dp) + forkExtraHeight, // fork: room for the badge row
         animationSpec = tween(600),
         label = "heroHeight"
     )
@@ -269,7 +272,6 @@ fun HeroContentSection(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         PlayButton(
-                            forkPrefetch = true,
                             text = if (isPlayEnabled) nextToWatch?.displayText else stringResource(R.string.playback_unavailable),
                             enabled = isPlayEnabled,
                             onClick = onPlayClick,
@@ -348,6 +350,7 @@ fun HeroContentSection(
 
                         forkHeroActionsEnd()
                     }
+                    forkBelowActions()
 
                     Spacer(modifier = Modifier.height(NuvioTheme.spacing.lg))
 
@@ -400,7 +403,6 @@ fun HeroContentSection(
 @Composable
 internal fun PlayButton(
     text: String?,
-    forkPrefetch: Boolean = false,
     enabled: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -429,7 +431,7 @@ internal fun PlayButton(
                 onClick()
             }
         },
-        modifier = com.nuvio.tv.ui.screens.detail.ForkPlayPrefetch.playRing(forkPrefetch).then(modifier) // fork
+        modifier = modifier
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged {
                 if (it.isFocused) {
@@ -503,7 +505,11 @@ internal fun PlayButton(
                 )
             )
         ) {
-            com.nuvio.tv.ui.screens.detail.ForkPlayPrefetch.PlayIcon(playPainter, forkPrefetch) // fork
+            Icon(
+                painter = playPainter,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
             AnimatedVisibility(
                 visible = text != null,
                 enter = fadeIn(animationSpec = tween(NuvioMotion.tokens.durations.fast)),
