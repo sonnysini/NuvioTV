@@ -14,9 +14,11 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -493,8 +495,8 @@ class SourcePrefetchViewModel @Inject constructor(
 /** Backup sources checked after the first one; up to twice as many checks when some turn out dead. */
 private const val BACKUP_SOURCES = 4
 private const val PREWARM_TIMEOUT_MS = 10_000L
-/** The badges are drawn larger than in the stream list, to sit under a title logo. */
-private const val BADGE_SCALE = 1f
+/** Height of the badge row (the stream list's chip height). */
+private val BADGE_ROW_HEIGHT = 20.dp
 
 @Composable
 fun SourcePrefetchInfo(
@@ -529,47 +531,70 @@ fun SourcePrefetchBadges(
     viewModel: SourcePrefetchViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val ready = (state as? SourcePrefetchState.Ready)?.takeIf { enabled }
+    // The row keeps its place between the title logo and Play while the page looks for a stream,
+    // so nothing moves when the badges arrive: they only fade in.
+    if (!enabled || state == SourcePrefetchState.Hidden) return
+    val ready = state as? SourcePrefetchState.Ready
     var lastReady by remember { mutableStateOf<SourcePrefetchState.Ready?>(null) }
     if (ready != null) lastReady = ready
-    AnimatedVisibility(
-        visible = ready != null,
-        enter = expandVertically(tween(450, easing = FastOutSlowInEasing), expandFrom = Alignment.Bottom) +
-            fadeIn(tween(300, delayMillis = 250)),
-        exit = shrinkVertically(tween(300)) + fadeOut(tween(200))
+    val alpha by animateFloatAsState(
+        targetValue = if (ready != null) 1f else 0f,
+        animationSpec = tween(if (ready != null) 350 else 150),
+        label = "forkBadgesAlpha"
+    )
+    Box(
+        modifier = Modifier
+            .padding(bottom = NuvioTheme.spacing.md)
+            .height(BADGE_ROW_HEIGHT)
+            .graphicsLayer { this.alpha = alpha },
+        contentAlignment = Alignment.CenterStart
     ) {
-        val shown = ready ?: lastReady ?: return@AnimatedVisibility
-        val chipHeight = 20.dp * BADGE_SCALE
-        Box(
-            modifier = Modifier
-                .padding(bottom = NuvioTheme.spacing.md)
-                .height(chipHeight)
+        val shown = ready ?: lastReady ?: return@Box
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs)
         ) {
             StreamBadgeChips(
                 badges = shown.badges,
-                fileSizeBytes = shown.fileSizeBytes,
-                showFileSizeBadge = shown.showFileSizeBadge,
-                animate = true,
-                modifier = Modifier
-                    .layout { measurable, constraints ->
-                        // Laid out at the native chip size, drawn BADGE_SCALE times larger from the left edge.
-                        val placeable = measurable.measure(
-                            constraints.copy(
-                                minWidth = 0,
-                                maxWidth = (constraints.maxWidth / BADGE_SCALE).toInt(),
-                                minHeight = 0
-                            )
-                        )
-                        layout(constraints.maxWidth, (placeable.height * BADGE_SCALE).toInt()) {
-                            placeable.placeWithLayer(0, ((placeable.height * (BADGE_SCALE - 1f)) / 2f).toInt()) {
-                                scaleX = BADGE_SCALE
-                                scaleY = BADGE_SCALE
-                                transformOrigin = TransformOrigin(0f, 0.5f)
-                            }
-                        }
-                    }
+                showFileSizeBadge = false,
+                modifier = Modifier.layout { measurable, constraints ->
+                    // The chips fill their width in lists; here they take only what they need.
+                    val placeable = measurable.measure(
+                        constraints.copy(minWidth = 0, maxWidth = Constraints.Infinity, minHeight = 0)
+                    )
+                    val width = placeable.width.coerceAtMost(constraints.maxWidth)
+                    layout(width, placeable.height) { placeable.place(0, 0) }
+                }
             )
+            val size = shown.fileSizeBytes?.takeIf { shown.showFileSizeBadge && it > 0 }
+            if (size != null) SizeChip(size)
         }
+    }
+}
+
+/** The file size, drawn like an outlined quality badge: white outline and bold white text. */
+@Composable
+private fun SizeChip(bytes: Long) {
+    val gib = bytes.toDouble() / (1024.0 * 1024.0 * 1024.0)
+    val label = if (gib >= 1.0) {
+        String.format(java.util.Locale.ITALY, "%.1f GB", gib)
+    } else {
+        String.format(java.util.Locale.ITALY, "%d MB", (bytes / (1024L * 1024L)))
+    }
+    Box(
+        modifier = Modifier
+            .height(20.dp)
+            .border(1.5.dp, Color.White, RoundedCornerShape(6.dp))
+            .padding(horizontal = 7.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            maxLines = 1
+        )
     }
 }
 
