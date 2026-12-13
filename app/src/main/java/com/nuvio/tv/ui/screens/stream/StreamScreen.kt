@@ -376,7 +376,8 @@ fun StreamScreen(
                 (resumePercent?.toDouble() ?: 0.0) * 100.0
             )
             // Respect player preference for cached links too
-            when (if (playbackInfo.forcesInternalPlayer) PlayerPreference.INTERNAL else playerPreference ?: return@LaunchedEffect) {
+            // Fork (sonnysini): the reused link carries the preference read with it.
+            when (if (playbackInfo.forcesInternalPlayer) PlayerPreference.INTERNAL else uiState.autoPlayPlayerPreference ?: playerPreference ?: return@LaunchedEffect) {
                 PlayerPreference.EXTERNAL -> {
                     val url = playbackInfo.url ?: if (playbackInfo.isTorrent) "torrent://${playbackInfo.infoHash}" else null
                     url?.let { urlString ->
