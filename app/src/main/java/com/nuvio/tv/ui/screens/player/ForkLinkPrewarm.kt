@@ -35,6 +35,7 @@ internal object ForkLinkPrewarm {
     internal const val MAX_TAIL_BYTES = 20 * 1024 * 1024
     // First bytes read with the redirect check: enough for the EBML header + SeekHead.
     private const val HEAD_BYTES = 64 * 1024
+    private const val ERROR_RETRY_MS = 1_000L
     private const val MIN_TAIL_FILE_BYTES = 64L * 1024 * 1024
     /** Detail page + the Continue Watching titles prepared on app start. */
     private const val MAX_TAILS = 4
@@ -138,7 +139,15 @@ internal object ForkLinkPrewarm {
                     }
                 }.build()
                 var head: ByteArray? = null
-                val (finalUrl, totalLength) = client.newCall(call).execute().use { response ->
+                // TorBox often answers 400 to the first hit and 206 a moment later: one retry.
+                var first = client.newCall(call).execute()
+                if (first.code >= 400) {
+                    Log.i(TAG, "PREWARM code=${first.code} host=${first.request.url.host}, retrying in ${ERROR_RETRY_MS}ms")
+                    first.close()
+                    Thread.sleep(ERROR_RETRY_MS)
+                    first = client.newCall(call).execute()
+                }
+                val (finalUrl, totalLength) = first.use { response ->
                     val finalUrl = response.request.url.toString()
                     val redirected = canonical(finalUrl) != canonical(url)
                     Log.i(
@@ -146,6 +155,13 @@ internal object ForkLinkPrewarm {
                         "PREWARM code=${response.code} redirected=$redirected " +
                             "ms=${SystemClock.elapsedRealtime() - startedAt} host=${response.request.url.host}"
                     )
+                    if (response.code >= 400) {
+                        // Still an error after the retry (429 rate limit, expired link...): skip it before playback.
+                        Log.w(TAG, "PLACEHOLDER HTTP_${response.code}: link marked dead")
+                        ForkDeadLinks.markDead(rawUrl, url)
+                        forget(url)
+                        return@prewarm "HTTP_${response.code}"
+                    }
                     val placeholder = ForkDeadLinks.placeholderName(finalUrl)
                     if (placeholder != null) {
                         Log.w(TAG, "PLACEHOLDER $placeholder: link marked dead")
