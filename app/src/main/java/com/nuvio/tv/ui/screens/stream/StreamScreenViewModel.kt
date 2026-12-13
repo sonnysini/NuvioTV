@@ -538,6 +538,7 @@ class StreamScreenViewModel @Inject constructor(
                     val showOverlay = playerSettings.playerPreference == PlayerPreference.EXTERNAL
                     updateUiStateIfChanged {
                         it.copy(
+                            autoPlayPlayerPreference = playerSettings.playerPreference,
                             autoPlayPlaybackInfo = StreamPlaybackInfo(
                                 url = cached.url.takeIf { u -> u.isNotBlank() },
                                 title = title,
