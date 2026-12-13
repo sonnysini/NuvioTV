@@ -2739,7 +2739,7 @@ private fun MetaDetailsContent(
                         nextToWatch = nextToWatch,
                         onPlayClick = {
                             if (shufflePoolEmpty) showRandomEpisodeOverlay = true
-                            else { com.nuvio.tv.ui.screens.player.ForkLogoHandoff.arm(); heroPlayClick() }
+                            else { com.nuvio.tv.ui.screens.player.ForkLogoHandoff.arm(meta.logo); heroPlayClick() }
                         },
                         isPlayEnabled = shufflePoolEmpty || isPlayEnabled,
                         onPlayLongPress = if (!shufflePoolEmpty && isPlayEnabled && (showManualPlayOption || nextToWatch?.isResume == true)) {
