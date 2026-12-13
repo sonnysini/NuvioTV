@@ -3,6 +3,7 @@ package com.nuvio.tv.ui.screens.player
 import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,6 +28,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * The detail page keeps the window bounds of its logo; pressing Play arms the hand-off. The next
  * loading screen (stream screen or player) that shows the logo within [ARM_WINDOW_MS] takes those
  * bounds and moves its centred logo from there to its own place, then keeps its usual pulse.
+ * With autoplay the stream screen shows its loading screen for a split second before the player:
+ * the hand-off is spent only by a flight that finishes, so the player's loading screen gets it.
  */
 object ForkLogoHandoff {
     private const val ARM_WINDOW_MS = 4_000L
@@ -34,6 +37,7 @@ object ForkLogoHandoff {
 
     @Volatile private var bounds: Rect? = null
     @Volatile private var armedAt: Long = 0L
+    @Volatile private var flightStartedAt: Long = 0L
 
     /** Detail page: remembers where its logo is drawn (the logo box, content aligned to the start). */
     fun trackDetailLogo(): Modifier = Modifier.onGloballyPositioned { bounds = it.boundsInWindow() }
@@ -41,14 +45,18 @@ object ForkLogoHandoff {
     /** Detail page: Play was pressed. */
     fun arm() {
         armedAt = SystemClock.elapsedRealtime()
+        flightStartedAt = 0L
     }
 
-    /** Loading screen: the detail logo bounds, once, if Play was pressed a moment ago. */
+    /** Loading screen: the detail logo bounds, if Play was pressed a moment ago and no flight finished since. */
     fun take(): Rect? {
         val at = armedAt
-        armedAt = 0L
         if (at == 0L || SystemClock.elapsedRealtime() - at > ARM_WINDOW_MS) return null
         return bounds
+    }
+
+    private fun spend() {
+        armedAt = 0L
     }
 
     /**
@@ -66,7 +74,14 @@ object ForkLogoHandoff {
             if (target == null) return@LaunchedEffect
             // Wait a moment for the image size, so start and end match the drawn logo.
             withTimeoutOrNull(300) { snapshotFlow { aspectState.value }.first { it != null } }
-            progress.animateTo(1f, tween(FLY_MS, easing = FastOutSlowInEasing))
+            // One flight across loading screens: a later screen picks up where the previous one was.
+            val now = SystemClock.elapsedRealtime()
+            if (flightStartedAt == 0L) flightStartedAt = now
+            val done = ((now - flightStartedAt).toFloat() / FLY_MS).coerceIn(0f, 1f)
+            progress.snapTo(done)
+            val left = ((1f - done) * FLY_MS).toInt()
+            if (left > 0) progress.animateTo(1f, tween(left, easing = LinearEasing))
+            spend()
         }
         return Modifier
             .onGloballyPositioned { if (target == null) target = it.boundsInWindow() }
@@ -79,7 +94,7 @@ object ForkLogoHandoff {
                 val ratio = aspectState.value ?: (from.width / from.height)
                 val start = fit(from, ratio, alignStart = true)
                 val end = fit(to, ratio, alignStart = false)
-                val t = progress.value
+                val t = FastOutSlowInEasing.transform(progress.value)
                 val scale = lerp(start.width / end.width, 1f, t)
                 transformOrigin = TransformOrigin.Center
                 scaleX = scale
