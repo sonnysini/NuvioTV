@@ -494,7 +494,7 @@ class SourcePrefetchViewModel @Inject constructor(
 private const val BACKUP_SOURCES = 4
 private const val PREWARM_TIMEOUT_MS = 10_000L
 /** The badges are drawn larger than in the stream list, to sit under a title logo. */
-private const val BADGE_SCALE = 1.5f
+private const val BADGE_SCALE = 1f
 
 @Composable
 fun SourcePrefetchInfo(
