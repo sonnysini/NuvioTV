@@ -296,7 +296,7 @@ internal object StreamBadgeMatcher {
     ): List<StreamBadge> {
         if (filters.isEmpty()) return emptyList()
         val meta = metaCandidates.map { it.replace(WHITESPACE_PATTERN, " ") }
-        return matchedTwoPhase(playbackCandidate, meta, filters, ignoredGroups = emptySet(), onlyHeaderFacts = false)
+        return matchedTwoPhase(listOfNotNull(playbackCandidate), meta, filters, ignoredGroups = emptySet(), onlyHeaderFacts = false)
     }
 
     /**
@@ -307,13 +307,13 @@ internal object StreamBadgeMatcher {
      */
     fun matchedHeaderBadges(
         stream: Stream,
-        headerText: String,
+        headerTexts: List<String>,
         trustRange: Boolean,
         filters: List<CompiledStreamBadgeFilter>
     ): List<StreamBadge> {
         if (filters.isEmpty()) return emptyList()
         val ignored = if (trustRange) emptySet() else rangeGroups(filters)
-        return matchedTwoPhase(headerText, badgeMatchCandidates(stream), filters, ignored, onlyHeaderFacts = true)
+        return matchedTwoPhase(headerTexts, badgeMatchCandidates(stream), filters, ignored, onlyHeaderFacts = true)
     }
 
     // Fork: what a file header can tell. A badge that matches none of these (IMAX, WebDL, SeaDex...)
@@ -339,15 +339,15 @@ internal object StreamBadgeMatcher {
     }
 
     private fun matchedTwoPhase(
-        playbackCandidate: String?,
+        playbackCandidates: List<String>,
         meta: List<String>,
         filters: List<CompiledStreamBadgeFilter>,
         ignoredGroups: Set<String>,
         onlyHeaderFacts: Boolean
     ): List<StreamBadge> {
-        val playback = playbackCandidate?.replace(WHITESPACE_PATTERN, " ")
-        val playbackHits = filters.map {
-            playback != null && it.groupId !in ignoredGroups && matchesCandidateReusable(it, playback)
+        val playback = playbackCandidates.map { it.replace(WHITESPACE_PATTERN, " ") }
+        val playbackHits = filters.map { filter ->
+            filter.groupId !in ignoredGroups && playback.any { matchesCandidateReusable(filter, it) }
         }
         val coveredGroups = filters.filterIndexed { i, f -> playbackHits[i] && f.groupId.isNotBlank() }
             .mapTo(hashSetOf()) { it.groupId }
