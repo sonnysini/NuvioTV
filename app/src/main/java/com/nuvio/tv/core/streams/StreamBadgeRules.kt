@@ -295,67 +295,16 @@ internal object StreamBadgeMatcher {
         filters: List<CompiledStreamBadgeFilter>
     ): List<StreamBadge> {
         if (filters.isEmpty()) return emptyList()
+        val playback = playbackCandidate?.replace(WHITESPACE_PATTERN, " ")
         val meta = metaCandidates.map { it.replace(WHITESPACE_PATTERN, " ") }
-        return matchedTwoPhase(listOfNotNull(playbackCandidate), meta, filters, ignoredGroups = emptySet(), onlyHeaderFacts = false)
-    }
-
-    /**
-     * Fork: badges of a stream whose file header was read before playback (see ForkStreamIndex.mkvMedia).
-     * [headerText] works like the player's decoder text: its groups (resolution, codec, audio...) win
-     * over the stream name. When [trustRange] is false the header did not say HDR or SDR, so the
-     * HDR/DV/SDR group still comes from the stream name.
-     */
-    fun matchedHeaderBadges(
-        stream: Stream,
-        headerTexts: List<String>,
-        trustRange: Boolean,
-        filters: List<CompiledStreamBadgeFilter>
-    ): List<StreamBadge> {
-        if (filters.isEmpty()) return emptyList()
-        val ignored = if (trustRange) emptySet() else rangeGroups(filters)
-        return matchedTwoPhase(headerTexts, badgeMatchCandidates(stream), filters, ignored, onlyHeaderFacts = true)
-    }
-
-    // Fork: what a file header can tell. A badge that matches none of these (IMAX, WebDL, SeaDex...)
-    // still comes from the stream name even when the header covered its group.
-    private val HEADER_FACTS = listOf(
-        "2160p 4K UHD", "1440p 2K", "1080p FHD", "720p", "576p", "480p", "SD",
-        "HEVC H.265 H265 x265", "AVC H.264 H264 x264", "AV1",
-        "DV DoVi Dolby Vision", "HDR HDR10", "HDR HDR10 HDR10+", "HDR HLG", "SDR", "8bit", "10bit", "12bit",
-        "DD+ DDP EAC3", "DD AC3", "DD+ DDP EAC3 Atmos", "TrueHD", "TrueHD Atmos",
-        "DTS", "DTS DTS-HD", "DTS DTS-HD DTS-HD MA", "DTS DTS:X", "AAC", "Opus", "FLAC",
-        " 1.0", " 2.0", " 5.1", " 6.1", " 7.1"
-    )
-
-    private fun isHeaderFact(filter: CompiledStreamBadgeFilter): Boolean =
-        HEADER_FACTS.any { matchesCandidateReusable(filter, it) }
-
-    /** Fork: groups holding the HDR, Dolby Vision or SDR badges of the imported pack. */
-    private fun rangeGroups(filters: List<CompiledStreamBadgeFilter>): Set<String> {
-        val probes = listOf("HDR HDR10", "DV DoVi Dolby Vision", "SDR")
-        return filters.filter { filter ->
-            filter.groupId.isNotBlank() && probes.any { matchesCandidateReusable(filter, it) }
-        }.mapTo(hashSetOf()) { it.groupId }
-    }
-
-    private fun matchedTwoPhase(
-        playbackCandidates: List<String>,
-        meta: List<String>,
-        filters: List<CompiledStreamBadgeFilter>,
-        ignoredGroups: Set<String>,
-        onlyHeaderFacts: Boolean
-    ): List<StreamBadge> {
-        val playback = playbackCandidates.map { it.replace(WHITESPACE_PATTERN, " ") }
-        val playbackHits = filters.map { filter ->
-            filter.groupId !in ignoredGroups && playback.any { matchesCandidateReusable(filter, it) }
-        }
+        val playbackHits = filters.map { playback != null && matchesCandidateReusable(it, playback) }
         val coveredGroups = filters.filterIndexed { i, f -> playbackHits[i] && f.groupId.isNotBlank() }
             .mapTo(hashSetOf()) { it.groupId }
         val matched = linkedMapOf<String, StreamBadge>()
         filters.forEachIndexed { i, filter ->
-            val covered = filter.groupId.isNotBlank() && filter.groupId in coveredGroups &&
-                (!onlyHeaderFacts || isHeaderFact(filter))
-            val hit = playbackHits[i] || !covered && matchesAnyCandidateReusable(filter, meta)
+            val hit = playbackHits[i] ||
+                (filter.groupId.isBlank() || filter.groupId !in coveredGroups) &&
+                matchesAnyCandidateReusable(filter, meta)
             if (hit) {
                 val key = filter.badge.dedupeKey()
                 if (key !in matched) matched[key] = filter.badge
