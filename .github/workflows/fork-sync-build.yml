@@ -169,6 +169,7 @@ jobs:
           --tests 'com.nuvio.tv.core.player.ForkDeviceVideoCapsTest'
           --tests 'com.nuvio.tv.ui.screens.player.ForkLanguageRulesTest'
           --tests 'com.nuvio.tv.ui.screens.player.ForkHeadTracksTest'
+          --tests 'com.nuvio.tv.ui.screens.player.ForkAudioUpgradeTest'
           --tests 'com.nuvio.tv.core.streams.ForkBadgeConsistencyTest'
           --tests 'com.nuvio.tv.core.player.dvmkv.MatroskaEarlyDtsScanWindowTest'
           :app:assembleFullRelease --stacktrace
