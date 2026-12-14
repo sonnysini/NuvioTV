@@ -24,24 +24,6 @@ internal object ForkStreamIndex {
     private const val ID_NAME = 0x536EL
     private const val ID_FLAG_FORCED = 0x55AAL
     private const val ID_CLUSTER = 0x1F43B675L
-    private const val ID_CODEC_ID = 0x86L
-    private const val ID_VIDEO = 0xE0L
-    private const val ID_PIXEL_WIDTH = 0xB0L
-    private const val ID_PIXEL_HEIGHT = 0xBAL
-    private const val ID_COLOUR = 0x55B0L
-    private const val ID_BITS_PER_CHANNEL = 0x55B2L
-    private const val ID_TRANSFER = 0x55BAL
-    private const val ID_AUDIO = 0xE1L
-    private const val ID_CHANNELS = 0x9FL
-    private const val ID_BLOCK_ADDITION_MAPPING = 0x41E4L
-    private const val ID_BLOCK_ADD_ID_TYPE = 0x41E7L
-    private const val DV_CONFIG = 0x64766343L // "dvcC"
-    private const val DV_CONFIG_EL = 0x64767643L // "dvvC"
-    private const val TRANSFER_PQ = 16L
-    private const val TRANSFER_HLG = 18L
-    // ITU-T H.273 transfer characteristics of SDR video (BT.709, BT.601, BT.2020 10/12-bit).
-    private val SDR_TRANSFERS = setOf(1L, 6L, 14L, 15L)
-    private const val TRACK_VIDEO = 1L
     private const val TRACK_AUDIO = 2L
     private const val TRACK_SUBTITLE = 17L
 
@@ -54,163 +36,6 @@ internal object ForkStreamIndex {
      * Matroska, the element is cut off or comes after the first Cluster.
      */
     fun mkvTracks(head: ByteArray): HeadTracks? {
-        val range = tracksRange(head) ?: return null
-        return readTracks(head, range.first, range.last + 1)
-    }
-
-    /**
-     * What the header of a Matroska file says about its video and audio, for the badges of a
-     * prepared link. [trustRange]: the header said HDR/HLG/Dolby Vision or plain SDR; false when
-     * it is silent (no Colour element), then the HDR badge has to come from the file name.
-     */
-    data class HeadMedia(val info: PlayerMediaInfo, val trustRange: Boolean, val sdr: Boolean)
-
-    /** Null when [head] is not Matroska or its Tracks element is not entirely in [head]. */
-    fun mkvMedia(head: ByteArray): HeadMedia? {
-        val range = tracksRange(head) ?: return null
-        val end = range.last + 1
-        var video: VideoTrack? = null
-        val audios = mutableListOf<AudioTrack>()
-        var pos = range.first
-        while (pos < end) {
-            val entry = readElement(head, pos) ?: return null
-            val entryEnd = entry.dataStart + (entry.size?.toInt() ?: return null)
-            if (entryEnd > end) return null
-            if (entry.id == ID_TRACK_ENTRY) {
-                var type = 0L
-                var codec = ""
-                var language = "eng"
-                var ietf: String? = null
-                var width: Int? = null
-                var height: Int? = null
-                var transfer: Long? = null
-                var bits: Int? = null
-                var channels: Int? = null
-                var dolbyVision = false
-                children(head, entry.dataStart, entryEnd) { id, start, size ->
-                    when (id) {
-                        ID_TRACK_TYPE -> type = readUInt(head, start, size)
-                        ID_CODEC_ID -> codec = readString(head, start, size)
-                        ID_LANGUAGE -> language = readString(head, start, size)
-                        ID_LANGUAGE_IETF -> ietf = readString(head, start, size)
-                        ID_VIDEO -> children(head, start, start + size) { vid, vStart, vSize ->
-                            when (vid) {
-                                ID_PIXEL_WIDTH -> width = readUInt(head, vStart, vSize).toInt()
-                                ID_PIXEL_HEIGHT -> height = readUInt(head, vStart, vSize).toInt()
-                                ID_COLOUR -> children(head, vStart, vStart + vSize) { cid, cStart, cSize ->
-                                    when (cid) {
-                                        ID_TRANSFER -> transfer = readUInt(head, cStart, cSize)
-                                        ID_BITS_PER_CHANNEL -> bits = readUInt(head, cStart, cSize).toInt()
-                                    }
-                                }
-                            }
-                        }
-                        ID_AUDIO -> children(head, start, start + size) { aid, aStart, aSize ->
-                            if (aid == ID_CHANNELS) channels = readUInt(head, aStart, aSize).toInt()
-                        }
-                        ID_BLOCK_ADDITION_MAPPING -> children(head, start, start + size) { mid, mStart, mSize ->
-                            if (mid == ID_BLOCK_ADD_ID_TYPE) {
-                                val kind = readUInt(head, mStart, mSize)
-                                if (kind == DV_CONFIG || kind == DV_CONFIG_EL) dolbyVision = true
-                            }
-                        }
-                    }
-                }
-                when (type) {
-                    TRACK_VIDEO -> if (video == null) {
-                        video = VideoTrack(codec, width, height, transfer, bits, dolbyVision)
-                    }
-                    TRACK_AUDIO -> audios += AudioTrack(codec, channels, ietf?.takeIf { it.isNotBlank() } ?: language)
-                }
-            }
-            pos = entryEnd
-        }
-        val v = video ?: return null
-        // The player picks the Italian track when there is one (ForkLang): read that one.
-        val audio = audios.firstOrNull { it.language.lowercase().let { l -> l == "ita" || l == "it" || l.startsWith("it-") } }
-            ?: audios.firstOrNull()
-        val hdr = buildList {
-            if (v.dolbyVision) add("DV")
-            when (v.transfer) {
-                TRANSFER_PQ -> add("HDR10")
-                TRANSFER_HLG -> add("HLG")
-            }
-        }
-        val sdr = hdr.isEmpty() && v.transfer?.let { it in SDR_TRANSFERS } == true
-        val info = PlayerMediaInfo(
-            videoCodec = when (v.codec) {
-                "V_MPEGH/ISO/HEVC" -> "HEVC"
-                "V_MPEG4/ISO/AVC" -> "AVC"
-                "V_AV1" -> "AV1"
-                else -> null
-            },
-            videoWidth = v.width?.takeIf { it > 0 },
-            videoHeight = v.height?.takeIf { it > 0 },
-            audioCodec = audio?.let { audioLabel(it.codec) },
-            audioChannels = audio?.channels?.takeIf { it > 0 && audioLabel(audio.codec) != null },
-            hdr = hdr,
-            bitDepth = v.bits?.takeIf { it > 0 }
-        )
-        return HeadMedia(info, trustRange = hdr.isNotEmpty() || sdr, sdr = sdr)
-    }
-
-    /**
-     * Badge texts of [media], like the player's decoder text (playbackMatchText), refined with the
-     * details only the file name tells (Atmos, DTS-HD MA, HDR10+). Video and audio are separate
-     * texts: some pack rules look at the whole text (the minimalist DD+ rule refuses any "DV").
-     */
-    fun headerBadgeTexts(media: HeadMedia, metadata: List<String>): List<String> {
-        val info = media.info
-        val video = playbackMatchText(info.copy(audioCodec = null, audioProfiles = emptyList(), audioChannels = null), emptyList())
-            .let { if (media.sdr) "$it SDR".trim() else it }
-        val audio = playbackMatchText(
-            PlayerMediaInfo(audioCodec = info.audioCodec, audioProfiles = info.audioProfiles, audioChannels = info.audioChannels),
-            emptyList()
-        )
-        return listOf(refinePlaybackText(video, metadata), refinePlaybackText(audio, metadata))
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-    }
-
-    /**
-     * Audio label for playbackMatchText. DTS is left out: A_DTS covers DTS, DTS-HD and DTS-HD MA, so
-     * the header would hide the finer badge the file name gives.
-     */
-    private fun audioLabel(codecId: String): String? = when {
-        codecId == "A_EAC3" -> "E-AC-3"
-        codecId == "A_AC3" -> "AC-3"
-        codecId == "A_TRUEHD" -> "TrueHD"
-        codecId == "A_AAC" || codecId.startsWith("A_AAC/") -> "AAC"
-        codecId == "A_OPUS" -> "Opus"
-        codecId == "A_FLAC" -> "FLAC"
-        else -> null
-    }
-
-    private class VideoTrack(
-        val codec: String,
-        val width: Int?,
-        val height: Int?,
-        val transfer: Long?,
-        val bits: Int?,
-        val dolbyVision: Boolean
-    )
-
-    private class AudioTrack(val codec: String, val channels: Int?, val language: String)
-
-    /** Calls [block] for each child element of [start, end); stops at the first broken one. */
-    private inline fun children(buf: ByteArray, start: Int, end: Int, block: (Long, Int, Int) -> Unit) {
-        var p = start
-        while (p < end) {
-            val field = readElement(buf, p) ?: return
-            val size = field.size?.toInt() ?: return
-            if (field.dataStart + size > end) return
-            block(field.id, field.dataStart, size)
-            p = field.dataStart + size
-        }
-    }
-
-    /** Byte range of the Matroska Tracks element content, when it lies entirely in [head]. */
-    private fun tracksRange(head: ByteArray): IntRange? {
         val ebml = readElement(head, 0) ?: return null
         if (ebml.id != ID_EBML || ebml.size == null) return null
         val segment = readElement(head, ebml.dataStart + ebml.size.toInt()) ?: return null
@@ -223,7 +48,7 @@ internal object ForkStreamIndex {
             val end = child.dataStart + size
             if (child.id == ID_TRACKS) {
                 if (end > head.size) return null
-                return child.dataStart until end.toInt()
+                return readTracks(head, child.dataStart, end.toInt())
             }
             pos = end.takeIf { it < head.size }?.toInt() ?: return null
         }

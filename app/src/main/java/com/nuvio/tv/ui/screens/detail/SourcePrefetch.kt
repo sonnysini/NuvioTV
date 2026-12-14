@@ -211,11 +211,6 @@ class SourcePrefetchViewModel @Inject constructor(
     // The link the check stands for, left out of the backup sources.
     private var pickedUrl: String? = null
     private var pickedStream: Stream? = null
-    // Fork: stream and link of the pending Ready, for the badges read from the file header.
-    private var pendingStream: Stream? = null
-    private var pendingUrl: String? = null
-    private var pendingHeaders: Map<String, String>? = null
-    private var pickedHeaders: Map<String, String>? = null
     /** Backup sources checked after the first one (the home Continue Watching prefetch asks for fewer). */
     var backupSources: Int = BACKUP_SOURCES
     /** Fork: room for a big Matroska index on the detail page; Continue Watching keeps the fixed tail. */
@@ -233,7 +228,6 @@ class SourcePrefetchViewModel @Inject constructor(
         prewarmDone = false
         pickedUrl = null
         pickedStream = null
-        pickedHeaders = null
         previous?.let { cancelSearch(it, previousBingeGroup) }
         ForkTiming.mark("PREFETCH start ${next.type} ${next.videoId}")
         _state.value = SourcePrefetchState.Hidden
@@ -259,7 +253,6 @@ class SourcePrefetchViewModel @Inject constructor(
             )
             if (cached != null) {
                 cachedLink = cached
-                var cachedProbe: Stream? = null
                 // The cache keeps no badges: match them again on the cached name/description/filename.
                 val cachedBadges = withContext(Dispatchers.Default) {
                     runCatching {
@@ -283,7 +276,6 @@ class SourcePrefetchViewModel @Inject constructor(
                             addonName = cached.addonName ?: cached.streamName,
                             addonLogo = null
                         )
-                        cachedProbe = probe
                         streamBadgePresentation.apply(
                             listOf(AddonStreams(addonName = probe.addonName, addonLogo = null, streams = listOf(probe)))
                         ).firstOrNull()?.streams?.firstOrNull()?.badges
@@ -297,8 +289,7 @@ class SourcePrefetchViewModel @Inject constructor(
                         showFileSizeBadge = showFileSize
                     ),
                     url = cached.url,
-                    headers = cached.headers,
-                    stream = cachedProbe
+                    headers = cached.headers
                 )
             }
         }
@@ -365,8 +356,7 @@ class SourcePrefetchViewModel @Inject constructor(
                     showFileSizeBadge = showFileSize
                 ),
                 url = stream.getStreamUrl().also { pickedStream = stream },
-                headers = stream.behaviorHints?.proxyHeaders?.request,
-                stream = stream
+                headers = stream.behaviorHints?.proxyHeaders?.request
             )
             shown = true
         }
@@ -487,27 +477,14 @@ class SourcePrefetchViewModel @Inject constructor(
      * starts as soon as the source is picked. A later
      * Ready (the cached link getting its badges) only replaces the pending one.
      */
-    private fun publishReady(
-        ready: SourcePrefetchState.Ready,
-        url: String?,
-        headers: Map<String, String>?,
-        stream: Stream? = null
-    ) {
+    private fun publishReady(ready: SourcePrefetchState.Ready, url: String?, headers: Map<String, String>?) {
         if (prewarmDone) {
             _state.value = ready
-            viewModelScope.launch {
-                val refined = withHeaderBadges(ready, stream, url, headers)
-                if (refined !== ready && _state.value === ready) _state.value = refined
-            }
             return
         }
         pendingReady = ready
-        pendingStream = stream
-        pendingUrl = url
-        pendingHeaders = headers
         if (prewarmJob?.isActive == true) return
         pickedUrl = url
-        pickedHeaders = headers
         if (url.isNullOrBlank()) {
             prewarmDone = true
             _state.value = ready
@@ -540,46 +517,8 @@ class SourcePrefetchViewModel @Inject constructor(
                 return@launch
             }
             prewarmDone = true
-            pendingReady?.let { _state.value = withHeaderBadges(it, pendingStream, pendingUrl, pendingHeaders) }
+            pendingReady?.let { _state.value = it }
         }
-    }
-
-    /**
-     * Fork: [ready] with the badges the file header confirms (resolution, codec, HDR/Dolby Vision,
-     * audio), read by the prewarm. Unchanged when the header is unknown (not Matroska, not prewarmed).
-     */
-    private suspend fun withHeaderBadges(
-        ready: SourcePrefetchState.Ready,
-        stream: Stream?,
-        url: String?,
-        headers: Map<String, String>?
-    ): SourcePrefetchState.Ready {
-        if (stream == null) {
-            android.util.Log.i("ForkPrewarm", "HEADER BADGES skipped: no stream")
-            return ready
-        }
-        // A later Ready (the search finding the cached link again) can carry a fresh url for the
-        // same file: fall back to the link the prewarm actually read.
-        val prewarm = com.nuvio.tv.ui.screens.player.ForkLinkPrewarm
-        val media = url?.takeIf { it.isNotBlank() }?.let { prewarm.headMediaFor(it, headers) }
-            ?: pickedUrl?.takeIf { it.isNotBlank() }?.let { prewarm.headMediaFor(it, pickedHeaders) }
-        if (media == null) {
-            android.util.Log.i("ForkPrewarm", "HEADER BADGES skipped: no header for this link (sameAsPicked=${url == pickedUrl})")
-            return ready
-        }
-        val metadata = listOfNotNull(
-            stream.behaviorHints?.filename,
-            stream.name,
-            stream.title,
-            stream.description
-        ).filter { it.isNotBlank() }
-        val texts = com.nuvio.tv.ui.screens.player.ForkStreamIndex.headerBadgeTexts(media, metadata)
-        val badges = runCatching {
-            streamBadgePresentation.headerBadges(stream, texts, media.trustRange)
-        }.onFailure { android.util.Log.w("ForkPrewarm", "HEADER BADGES failed: ${it.javaClass.simpleName}") }
-            .getOrNull() ?: return ready
-        android.util.Log.i("ForkPrewarm", "HEADER BADGES $texts trustRange=${media.trustRange} -> ${badges.map { it.name }}")
-        return ready.copy(badges = badges)
     }
 
     /** Highest-priority level among sources still searching, null without levels. */
