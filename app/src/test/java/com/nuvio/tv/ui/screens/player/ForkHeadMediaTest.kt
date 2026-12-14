@@ -68,7 +68,7 @@ class ForkHeadMediaTest {
         assertEquals(listOf("DV", "HDR10"), media.info.hdr)
         assertTrue(media.trustRange)
         assertFalse(media.sdr)
-        val text = ForkStreamIndex.headerBadgeText(media, listOf("Movie.2160p.BluRay.REMUX.DV.TrueHD.Atmos.7.1.mkv"))
+        val text = ForkStreamIndex.headerBadgeTexts(media, listOf("Movie.2160p.BluRay.REMUX.DV.TrueHD.Atmos.7.1.mkv")).joinToString(" ")
         assertTrue(text, text.contains("2160p"))
         assertTrue(text, text.contains("HEVC"))
         assertTrue(text, text.contains("Dolby Vision"))
@@ -85,10 +85,10 @@ class ForkHeadMediaTest {
         )!!
         assertTrue(media.sdr)
         assertTrue(media.trustRange)
-        val text = ForkStreamIndex.headerBadgeText(media, emptyList())
+        val text = ForkStreamIndex.headerBadgeTexts(media, emptyList()).joinToString(" ")
         assertTrue(text, text.contains("1080p"))
         assertTrue(text, text.contains("H.264"))
-        assertTrue(text, text.endsWith("SDR"))
+        assertTrue(text, text.contains(" SDR"))
         assertTrue(text, text.contains("5.1"))
     }
 
@@ -100,7 +100,7 @@ class ForkHeadMediaTest {
         assertFalse(media.trustRange)
         assertFalse(media.sdr)
         assertTrue(media.info.hdr.isEmpty())
-        val text = ForkStreamIndex.headerBadgeText(media, listOf("Movie.2160p.WEB-DL.DDP5.1.Atmos.HDR.mkv"))
+        val text = ForkStreamIndex.headerBadgeTexts(media, listOf("Movie.2160p.WEB-DL.DDP5.1.Atmos.HDR.mkv")).joinToString(" ")
         assertTrue(text, text.contains("4K")) // 3840 wide, cropped height
         assertFalse(text, text.contains("SDR"))
         assertTrue(text, text.contains("Atmos"))

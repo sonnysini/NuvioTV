@@ -573,12 +573,12 @@ class SourcePrefetchViewModel @Inject constructor(
             stream.title,
             stream.description
         ).filter { it.isNotBlank() }
-        val text = com.nuvio.tv.ui.screens.player.ForkStreamIndex.headerBadgeText(media, metadata)
+        val texts = com.nuvio.tv.ui.screens.player.ForkStreamIndex.headerBadgeTexts(media, metadata)
         val badges = runCatching {
-            streamBadgePresentation.headerBadges(stream, text, media.trustRange)
+            streamBadgePresentation.headerBadges(stream, texts, media.trustRange)
         }.onFailure { android.util.Log.w("ForkPrewarm", "HEADER BADGES failed: ${it.javaClass.simpleName}") }
             .getOrNull() ?: return ready
-        android.util.Log.i("ForkPrewarm", "HEADER BADGES '$text' trustRange=${media.trustRange} -> ${badges.map { it.name }}")
+        android.util.Log.i("ForkPrewarm", "HEADER BADGES $texts trustRange=${media.trustRange} -> ${badges.map { it.name }}")
         return ready.copy(badges = badges)
     }
 

@@ -52,14 +52,14 @@ class StreamBadgePresentation @Inject constructor(
 
     /**
      * Fork: badges of [stream] when its file header was read (see ForkStreamIndex.mkvMedia): the
-     * groups the header knows come from [headerText], the rest from the stream name as usual.
+     * groups the header knows come from [headerTexts], the rest from the stream name as usual.
      * Null without an imported badge pack.
      */
-    suspend fun headerBadges(stream: Stream, headerText: String, trustRange: Boolean): List<StreamBadge>? =
+    suspend fun headerBadges(stream: Stream, headerTexts: List<String>, trustRange: Boolean): List<StreamBadge>? =
         withContext(Dispatchers.Default) {
             val filters = getBadgeFilters(dataStore.settings.first().rules)
             if (filters.isEmpty()) return@withContext null
-            val matched = StreamBadgeMatcher.matchedHeaderBadges(stream, headerText, trustRange, filters)
+            val matched = StreamBadgeMatcher.matchedHeaderBadges(stream, headerTexts, trustRange, filters)
             mergeBadges(stream.badges, matched, badgeInstancePool.get())
         }
 
