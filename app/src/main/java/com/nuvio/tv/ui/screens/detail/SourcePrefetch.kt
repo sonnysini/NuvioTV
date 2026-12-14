@@ -215,6 +215,7 @@ class SourcePrefetchViewModel @Inject constructor(
     private var pendingStream: Stream? = null
     private var pendingUrl: String? = null
     private var pendingHeaders: Map<String, String>? = null
+    private var pickedHeaders: Map<String, String>? = null
     /** Backup sources checked after the first one (the home Continue Watching prefetch asks for fewer). */
     var backupSources: Int = BACKUP_SOURCES
     /** Fork: room for a big Matroska index on the detail page; Continue Watching keeps the fixed tail. */
@@ -232,6 +233,7 @@ class SourcePrefetchViewModel @Inject constructor(
         prewarmDone = false
         pickedUrl = null
         pickedStream = null
+        pickedHeaders = null
         previous?.let { cancelSearch(it, previousBingeGroup) }
         ForkTiming.mark("PREFETCH start ${next.type} ${next.videoId}")
         _state.value = SourcePrefetchState.Hidden
@@ -505,6 +507,7 @@ class SourcePrefetchViewModel @Inject constructor(
         pendingHeaders = headers
         if (prewarmJob?.isActive == true) return
         pickedUrl = url
+        pickedHeaders = headers
         if (url.isNullOrBlank()) {
             prewarmDone = true
             _state.value = ready
@@ -551,8 +554,19 @@ class SourcePrefetchViewModel @Inject constructor(
         url: String?,
         headers: Map<String, String>?
     ): SourcePrefetchState.Ready {
-        if (stream == null || url.isNullOrBlank()) return ready
-        val media = com.nuvio.tv.ui.screens.player.ForkLinkPrewarm.headMediaFor(url, headers) ?: return ready
+        if (stream == null) {
+            android.util.Log.i("ForkPrewarm", "HEADER BADGES skipped: no stream")
+            return ready
+        }
+        // A later Ready (the search finding the cached link again) can carry a fresh url for the
+        // same file: fall back to the link the prewarm actually read.
+        val prewarm = com.nuvio.tv.ui.screens.player.ForkLinkPrewarm
+        val media = url?.takeIf { it.isNotBlank() }?.let { prewarm.headMediaFor(it, headers) }
+            ?: pickedUrl?.takeIf { it.isNotBlank() }?.let { prewarm.headMediaFor(it, pickedHeaders) }
+        if (media == null) {
+            android.util.Log.i("ForkPrewarm", "HEADER BADGES skipped: no header for this link (sameAsPicked=${url == pickedUrl})")
+            return ready
+        }
         val metadata = listOfNotNull(
             stream.behaviorHints?.filename,
             stream.name,
@@ -562,7 +576,8 @@ class SourcePrefetchViewModel @Inject constructor(
         val text = com.nuvio.tv.ui.screens.player.ForkStreamIndex.headerBadgeText(media, metadata)
         val badges = runCatching {
             streamBadgePresentation.headerBadges(stream, text, media.trustRange)
-        }.getOrNull() ?: return ready
+        }.onFailure { android.util.Log.w("ForkPrewarm", "HEADER BADGES failed: ${it.javaClass.simpleName}") }
+            .getOrNull() ?: return ready
         android.util.Log.i("ForkPrewarm", "HEADER BADGES '$text' trustRange=${media.trustRange} -> ${badges.map { it.name }}")
         return ready.copy(badges = badges)
     }
