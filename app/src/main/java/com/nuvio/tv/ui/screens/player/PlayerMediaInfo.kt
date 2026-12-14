@@ -100,7 +100,9 @@ private fun Format.hdrFormats(): List<String> = buildList {
     ) {
         add("DV")
     }
-    when (colorInfo?.colorTransfer) {
+    // Fork (sonnysini): Matroska files without a Colour element carry HDR only in the HEVC SPS,
+    // as isHdrVideoFormat() already knows; without this the player badges said SDR on HDR10.
+    when (colorInfo?.colorTransfer?.takeIf { it != Format.NO_VALUE } ?: hevcSpsColorTransfer()) {
         C.COLOR_TRANSFER_ST2084 -> add("HDR10")
         C.COLOR_TRANSFER_HLG -> add("HLG")
     }

@@ -26,6 +26,7 @@ import com.nuvio.tv.core.player.PlayerSessionTracker
 import com.nuvio.tv.domain.model.Stream
 import com.nuvio.tv.ui.screens.player.PlayerRuntimeController
 import com.nuvio.tv.ui.screens.player.TrackInfo
+import com.nuvio.tv.ui.screens.player.hevcSpsColorTransfer
 import com.nuvio.tv.ui.screens.stream.StreamScreenViewModel
 import fi.iki.elonen.NanoHTTPD
 import kotlinx.coroutines.CoroutineScope
@@ -287,6 +288,7 @@ object ForkApi {
         "height" to f.height.takeIf { it != Format.NO_VALUE },
         "frameRate" to f.frameRate.takeIf { it > 0f },
         "colorTransfer" to f.colorInfo?.colorTransfer?.let(::transferName),
+        "colorTransferSps" to f.hevcSpsColorTransfer()?.let(::transferName),
         "colorSpace" to f.colorInfo?.colorSpace?.takeIf { it != Format.NO_VALUE },
         "bitDepth" to f.colorInfo?.lumaBitdepth?.takeIf { it != Format.NO_VALUE },
         "channels" to f.channelCount.takeIf { it != Format.NO_VALUE },
@@ -367,7 +369,7 @@ object ForkApi {
     private fun log(lines: Int, grep: String?): String {
         val n = lines.coerceIn(10, 5000)
         val raw = runCatching {
-            val proc = ProcessBuilder("logcat", "-d", "-v", "time", "-t", (n * 20).toString())
+            val proc = ProcessBuilder("logcat", "-d", "-v", "time", "-t", maxOf(n * 20, 8000).toString())
                 .redirectErrorStream(true).start()
             val text = proc.inputStream.bufferedReader().readText()
             proc.waitFor(3, TimeUnit.SECONDS)
