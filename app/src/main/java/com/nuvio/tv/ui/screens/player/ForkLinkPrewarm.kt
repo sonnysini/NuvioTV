@@ -54,13 +54,6 @@ internal object ForkLinkPrewarm {
         _readyUrls.value = readyAt.keys.toSet()
     }
 
-    // What the file header says about video and audio (badges of the prepared link), by normalized url.
-    private val headMedia = ConcurrentHashMap<String, ForkStreamIndex.HeadMedia>()
-
-    /** Header media of a link prewarmed in this session, null when unknown or not Matroska. */
-    fun headMediaFor(rawUrl: String, rawHeaders: Map<String, String>?): ForkStreamIndex.HeadMedia? =
-        headMedia[PlayerMediaSourceFactory.normalizePlaybackRequest(rawUrl, rawHeaders).url]
-
     fun markReady(url: String) {
         if (readyAt.size >= MAX_ENTRIES) readyAt.clear()
         readyAt[url] = SystemClock.elapsedRealtime()
@@ -116,7 +109,6 @@ internal object ForkLinkPrewarm {
 
     fun forget(url: String) {
         entries.remove(url)
-        headMedia.remove(url)
         if (readyAt.remove(url) != null) publishReady()
     }
 
@@ -205,16 +197,6 @@ internal object ForkLinkPrewarm {
                         ForkDeadLinks.markDead(rawUrl, url)
                         forget(url)
                         return@prewarm ForkDeadLinks.NO_ITALIAN
-                    }
-                    head?.let { ForkStreamIndex.mkvMedia(it) }?.let { media ->
-                        if (headMedia.size >= MAX_ENTRIES) headMedia.clear()
-                        headMedia[url] = media
-                        Log.i(
-                            TAG,
-                            "MEDIA ${media.info.videoWidth}x${media.info.videoHeight} ${media.info.videoCodec} " +
-                                "hdr=${media.info.hdr} sdr=${media.sdr} audio=${media.info.audioCodec} " +
-                                "ch=${media.info.audioChannels}"
-                        )
                     }
                     if (response.isSuccessful && redirected) remember(url, finalUrl)
                     if (response.isSuccessful) markReady(url)

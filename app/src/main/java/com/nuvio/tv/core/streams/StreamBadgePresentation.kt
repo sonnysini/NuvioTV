@@ -50,19 +50,6 @@ class StreamBadgePresentation @Inject constructor(
         }
     }
 
-    /**
-     * Fork: badges of [stream] when its file header was read (see ForkStreamIndex.mkvMedia): the
-     * groups the header knows come from [headerTexts], the rest from the stream name as usual.
-     * Null without an imported badge pack.
-     */
-    suspend fun headerBadges(stream: Stream, headerTexts: List<String>, trustRange: Boolean): List<StreamBadge>? =
-        withContext(Dispatchers.Default) {
-            val filters = getBadgeFilters(dataStore.settings.first().rules)
-            if (filters.isEmpty()) return@withContext null
-            val matched = StreamBadgeMatcher.matchedHeaderBadges(stream, headerTexts, trustRange, filters)
-            mergeBadges(stream.badges, matched, badgeInstancePool.get())
-        }
-
     private fun getBadgeFilters(rules: StreamBadgeRules): List<CompiledStreamBadgeFilter> {
         // The settings flow hands out one rules instance per change, so the same
         // instance arrives for every batch: skip normalizing and deep-comparing it.
