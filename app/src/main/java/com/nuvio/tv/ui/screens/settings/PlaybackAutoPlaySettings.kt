@@ -192,6 +192,7 @@ internal fun PlaybackStreamSelectionSection(
         }
 
         AutoPlayPriorityRow() // fork (sonnysini)
+        ForkApiRow() // fork (sonnysini)
     }
 
     val timeoutSeconds = settings.streamAutoPlayTimeoutSeconds
