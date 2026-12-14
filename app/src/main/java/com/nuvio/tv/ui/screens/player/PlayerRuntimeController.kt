@@ -232,6 +232,7 @@ class PlayerRuntimeController(
 
     // Closed on exit (stopAndRelease) or when the ViewModel is cleared, whichever comes first.
     private val playerSession = com.nuvio.tv.core.player.PlayerSessionTracker.open()
+        .also { com.nuvio.tv.core.forkapi.ForkApi.attachPlayer(this) } // fork (sonnysini)
 
     internal var currentVideoHash: String? = navigationArgs.videoHash
     internal var currentVideoSize: Long? = navigationArgs.videoSize
