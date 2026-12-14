@@ -143,6 +143,7 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
             .getString("locale_tag", null)
         LocaleCache.localeTag = tag ?: ""
         com.nuvio.tv.core.player.AutoPlayPriority.init(this) // fork (sonnysini)
+        com.nuvio.tv.core.forkapi.ForkApi.init(this) // fork (sonnysini)
     }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)

@@ -986,6 +986,7 @@ open class MainActivity : ComponentActivity() {
                     startupDestination = startupDestinationForRoute(actualRoute ?: startDestination)
 
                     LaunchedEffect(actualRoute) {
+                        com.nuvio.tv.core.forkapi.ForkApi.onRoute(actualRoute, navBackStackEntry?.arguments) // fork (sonnysini)
                         optimisticRoute = null
                         ambientIdleController.onInteraction()
                     }
