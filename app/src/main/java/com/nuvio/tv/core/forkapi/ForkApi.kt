@@ -70,8 +70,20 @@ object ForkApi {
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             PlayerSessionTracker.isSessionOpen.collect { playerOpen = it }
         }
-        if (p.getBoolean(KEY_ENABLED, false)) start()
+        // adb-only switch (apps cannot set debug.* properties): `setprop debug.nuviosonny.api 1|0`,
+        // read at process start, so the API can be turned on without the TV screen.
+        when (sysProp("debug.nuviosonny.api")) {
+            "1" -> { p.edit().putBoolean(KEY_ENABLED, true).apply(); start() }
+            "0" -> { p.edit().putBoolean(KEY_ENABLED, false).apply() }
+            else -> if (p.getBoolean(KEY_ENABLED, false)) start()
+        }
     }
+
+    private fun sysProp(key: String): String? = runCatching {
+        Class.forName("android.os.SystemProperties")
+            .getMethod("get", String::class.java)
+            .invoke(null, key) as? String
+    }.getOrNull()?.takeIf { it.isNotBlank() }
 
     // ---- registration hooks (one line each in upstream files) ----
 
@@ -118,7 +130,7 @@ object ForkApi {
             .onSuccess {
                 server = s
                 _enabled.value = true
-                Log.i(TAG, "listening on ${lanAddress()}:$PORT")
+                Log.i(TAG, "listening on ${lanAddress()}:$PORT token=${token()}")
             }
             .onFailure {
                 Log.w(TAG, "start failed: ${it.message}")
