@@ -3099,7 +3099,8 @@ private fun PlayerControlsOverlay(
                         )
                     }
 
-                    if (!uiState.releaseYear.isNullOrBlank()) {
+                    // Fork: the quality badges take the date's place under the title.
+                    if (playerBadges.isEmpty() && !uiState.releaseYear.isNullOrBlank()) {
                         Text(
                             text = uiState.releaseYear.orEmpty(),
                             modifier = Modifier.reportRightEdge("year", titleRights),
