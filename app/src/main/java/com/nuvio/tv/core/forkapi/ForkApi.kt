@@ -89,12 +89,19 @@ object ForkApi {
 
     fun attachPlayer(controller: PlayerRuntimeController) { playerRef = WeakReference(controller) }
     fun attachStreams(viewModel: StreamScreenViewModel) { streamsRef = WeakReference(viewModel) }
+    // Only harmless navigation arguments: stream URLs carry debrid API keys.
+    private val SAFE_ARGS = setOf(
+        "contentId", "contentType", "contentName", "title", "videoId", "season", "episode",
+        "episodeTitle", "year", "addonName", "streamName", "filename", "profileId",
+        "autoPlayNav", "fromLinkCache", "itemId", "type", "id"
+    )
+
     fun onRoute(newRoute: String?, args: Bundle?) {
-        route = newRoute
-        routeArgs = args?.keySet()?.associateWith { key ->
+        route = newRoute?.substringBefore('?')?.substringBefore('/')
+        routeArgs = args?.keySet()?.filter { it in SAFE_ARGS }?.associateWith { key ->
             @Suppress("DEPRECATION")
             args.get(key)?.toString().orEmpty()
-        }.orEmpty()
+        }?.filterValues { it.isNotEmpty() }.orEmpty()
     }
 
     // ---- settings ----
@@ -155,11 +162,16 @@ object ForkApi {
         "screen" to route,
         "screenArgs" to routeArgs,
         "player" to playerSummary(),
-        "streams" to streamsSummary()
+        "streams" to streamsSummary(),
+        "debug" to mapOf(
+            "playerAttached" to (playerRef?.get() != null),
+            "playerSessionOpen" to playerOpen,
+            "streamsAttached" to (streamsRef?.get() != null)
+        )
     )
 
     private fun activePlayer(): PlayerRuntimeController? =
-        if (playerOpen) playerRef?.get() else null
+        if (playerOpen || route == "player") playerRef?.get() else null
 
     private fun playerSummary(): Map<String, Any?>? {
         val c = activePlayer() ?: return null
