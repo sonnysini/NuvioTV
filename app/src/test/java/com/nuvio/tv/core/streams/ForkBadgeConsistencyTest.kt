@@ -95,7 +95,7 @@ class ForkBadgeConsistencyTest {
     @Test
     fun headerDolbyVisionWinsOverAnHdrName() {
         // The name says HDR, the header says Dolby Vision + HDR10, TrueHD 7.1, 2160p HEVC.
-        val text = "2160p 4K UHD HEVC H.265 H265 x265 DV DoVi Dolby Vision HDR HDR10 10bit TrueHD 7.1"
+        val text = listOf("2160p 4K UHD HEVC H.265 H265 x265 DV DoVi Dolby Vision HDR HDR10 10bit", "TrueHD 7.1")
         val badges = StreamBadgeMatcher.matchedHeaderBadges(spiderMan, text, trustRange = true, filters).map { it.name }
         assertTrue(badges.toString(), "DV" in badges)
         assertFalse(badges.toString(), "HDR" in badges)
@@ -110,7 +110,7 @@ class ForkBadgeConsistencyTest {
     @Test
     fun silentHeaderLeavesHdrToTheName() {
         // No Colour element: the HEVC token alone would make the pack say SDR.
-        val text = "2160p 4K UHD HEVC H.265 H265 x265 DD+ DDP EAC3 Atmos 5.1"
+        val text = listOf("2160p 4K UHD HEVC H.265 H265 x265", "DD+ DDP EAC3 Atmos 5.1")
         val badges = StreamBadgeMatcher.matchedHeaderBadges(spiderMan, text, trustRange = false, filters).map { it.name }
         assertTrue(badges.toString(), "HDR" in badges)
         assertFalse(badges.toString(), "SDR" in badges)
@@ -120,7 +120,7 @@ class ForkBadgeConsistencyTest {
 
     @Test
     fun headerSdrWinsOverAnHdrName() {
-        val text = "1080p FHD AVC H.264 H264 x264 DD AC3 5.1 SDR"
+        val text = listOf("1080p FHD AVC H.264 H264 x264 SDR", "DD AC3 5.1")
         val badges = StreamBadgeMatcher.matchedHeaderBadges(spiderMan, text, trustRange = true, filters).map { it.name }
         assertTrue(badges.toString(), "SDR" in badges)
         assertFalse(badges.toString(), "HDR" in badges)
@@ -128,5 +128,23 @@ class ForkBadgeConsistencyTest {
         assertFalse(badges.toString(), "4K" in badges)
         assertTrue(badges.toString(), "H.264" in badges)
         assertFalse(badges.toString(), "HEVC" in badges)
+    }
+
+    @Test
+    fun dolbyVisionDoesNotHideHeaderDdPlus() {
+        // Seen on the TV: the pack's DD+ rule refuses any "DV" in the same text, so the name's
+        // TrueHD/DTS-HD MA showed up for a DV file with E-AC-3 audio.
+        val remuxName = stream(
+            name = "AIO Casa 4K",
+            description = null,
+            filename = "Movie.2160p.BluRay.REMUX.DV.HDR.HEVC.TrueHD.7.1.Atmos.DTS-HD.MA.5.1.mkv"
+        )
+        val text = listOf("2160p 4K UHD HEVC H.265 H265 x265 DV DoVi Dolby Vision HDR HDR10 10bit", "DD+ DDP EAC3 5.1")
+        val badges = StreamBadgeMatcher.matchedHeaderBadges(remuxName, text, trustRange = true, filters).map { it.name }
+        assertTrue(badges.toString(), "DD+" in badges)
+        assertFalse(badges.toString(), "TrueHD" in badges)
+        assertFalse(badges.toString(), "DTS-HD MA" in badges)
+        assertTrue(badges.toString(), "5.1" in badges)
+        assertFalse(badges.toString(), "7.1" in badges)
     }
 }

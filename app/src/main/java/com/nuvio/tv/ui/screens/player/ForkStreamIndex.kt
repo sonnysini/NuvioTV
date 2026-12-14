@@ -155,13 +155,21 @@ internal object ForkStreamIndex {
     }
 
     /**
-     * Badge text of [media], like the player's decoder text (playbackMatchText), refined with the
-     * details only the file name tells (Atmos, DTS-HD MA, HDR10+).
+     * Badge texts of [media], like the player's decoder text (playbackMatchText), refined with the
+     * details only the file name tells (Atmos, DTS-HD MA, HDR10+). Video and audio are separate
+     * texts: some pack rules look at the whole text (the minimalist DD+ rule refuses any "DV").
      */
-    fun headerBadgeText(media: HeadMedia, metadata: List<String>): String {
-        val text = playbackMatchText(media.info, emptyList())
-        val withSdr = if (media.sdr) "$text SDR".trim() else text
-        return refinePlaybackText(withSdr, metadata)
+    fun headerBadgeTexts(media: HeadMedia, metadata: List<String>): List<String> {
+        val info = media.info
+        val video = playbackMatchText(info.copy(audioCodec = null, audioProfiles = emptyList(), audioChannels = null), emptyList())
+            .let { if (media.sdr) "$it SDR".trim() else it }
+        val audio = playbackMatchText(
+            PlayerMediaInfo(audioCodec = info.audioCodec, audioProfiles = info.audioProfiles, audioChannels = info.audioChannels),
+            emptyList()
+        )
+        return listOf(refinePlaybackText(video, metadata), refinePlaybackText(audio, metadata))
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
     }
 
     /**
