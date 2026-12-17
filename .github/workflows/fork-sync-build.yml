@@ -1,15 +1,19 @@
 name: Fork sync + build
 
-# Personal fork of NuvioTV. Every day: take the newest official release tag,
+# Personal fork of NuvioTV. Manual only (no daily run since 17/12/2026): build on the
+# upstream tag pinned in UPSTREAM_TAG (or the "upstream_tag" input); "latest" = newest tag.
+# Take that official release tag,
 # replay the fork commits (branch FEATURE_BRANCH) on top of it, build a signed APK
 # and publish it as release "<upstream-tag>.<run>+sonny" (see "Find newest upstream release"). If the patch no longer applies
 # the job fails (GitHub sends the failure e-mail) and nothing is published.
 
 on:
-  schedule:
-    - cron: "23 4 * * *"
   workflow_dispatch:
     inputs:
+      upstream_tag:
+        description: Upstream tag to build on (empty = UPSTREAM_TAG below, "latest" = newest)
+        type: string
+        default: ""
       force:
         description: Rebuild even if a release for the current upstream tag already exists
         type: boolean
@@ -24,6 +28,8 @@ concurrency:
 
 env:
   FEATURE_BRANCH: sonny/autoplay-priority
+  # Pinned upstream release. Move it only on purpose (new stable, or a beta worth having).
+  UPSTREAM_TAG: 1.2.0-beta.8
   UPSTREAM: https://github.com/NuvioMedia/NuvioTV.git
   FORK_APPLICATION_ID: com.nuvio.tv.sonny
   FORK_APP_NAME: Nuvio Sonny
@@ -45,10 +51,14 @@ jobs:
         run: |
           git remote add upstream "$UPSTREAM"
           git fetch --quiet --force --no-recurse-submodules upstream 'refs/tags/*:refs/tags/*'
-          tag="$(git -c versionsort.suffix=-alpha -c versionsort.suffix=-beta -c versionsort.suffix=-rc \
-                   tag --sort=-v:refname \
-                 | grep -E '^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$' | head -1)"
-          [ -n "$tag" ] || { echo "No upstream tag found" >&2; exit 1; }
+          tag="${{ inputs.upstream_tag }}"
+          [ -n "$tag" ] || tag="$UPSTREAM_TAG"
+          if [ "$tag" = "latest" ]; then
+            tag="$(git -c versionsort.suffix=-alpha -c versionsort.suffix=-beta -c versionsort.suffix=-rc \
+                     tag --sort=-v:refname \
+                   | grep -E '^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$' | head -1)"
+          fi
+          [ -n "$tag" ] && git rev-parse -q --verify "refs/tags/$tag" >/dev/null || { echo "Upstream tag '$tag' not found" >&2; exit 1; }
           # Every build gets its own version so the in-app updater (semver on the
           # release tag vs BuildConfig.VERSION_NAME, "+sonny" is ignored) always sees it:
           #   1.2.0-beta.5 -> 1.2.0-beta.5.<run>   (> beta.5, < beta.6)
