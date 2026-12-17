@@ -1861,8 +1861,7 @@ fun PlayerScreen(
             SeekOverlayHost(
                 viewModel = viewModel,
                 chapters = uiState.chapters,
-                showChapterTitle = uiState.showChapterTitle,
-                forkSeekrTitle = ForkSeekr.titleFor(viewModel.controller.contentId, uiState.contentType, uiState.currentSeason, uiState.currentEpisode) // fork
+                showChapterTitle = uiState.showChapterTitle
             )
         }
 
@@ -3653,8 +3652,7 @@ private fun SeekOverlay(
     duration: Long,
     bufferedPosition: Long = 0L,
     chapters: List<PlayerChapter> = emptyList(),
-    showChapterTitle: Boolean = true,
-    forkThumb: androidx.compose.ui.graphics.ImageBitmap? = null // fork: Seekr thumbnail
+    showChapterTitle: Boolean = true
 ) {
     Column(
         modifier = Modifier
@@ -3662,10 +3660,6 @@ private fun SeekOverlay(
             .padding(horizontal = NuvioTheme.spacing.xxl, vertical = NuvioTheme.spacing.xl)
     ) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            if (forkThumb != null) { // fork
-                ForkSeekrThumbRow(thumb = forkThumb, positionMs = currentPosition, durationMs = duration)
-                Spacer(modifier = Modifier.height(NuvioTheme.spacing.md))
-            }
             if (showChapterTitle) {
                 ChapterTitle(chapters = chapters, positionMs = currentPosition)
             }
@@ -3680,7 +3674,7 @@ private fun SeekOverlay(
 
             Spacer(modifier = Modifier.height(NuvioTheme.spacing.md))
 
-            if (forkThumb == null) Row( // fork: the time sits under the thumbnail when there is one
+            Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
@@ -3699,23 +3693,16 @@ private fun SeekOverlay(
 private fun SeekOverlayHost(
     viewModel: PlayerViewModel,
     chapters: List<PlayerChapter>,
-    showChapterTitle: Boolean,
-    forkSeekrTitle: ForkSeekr.Title? = null // fork
+    showChapterTitle: Boolean
 ) {
     val playbackTimeline by viewModel.playbackTimeline.collectAsState()
-    val forkThumb = rememberForkSeekrThumb( // fork
-        title = forkSeekrTitle.takeUnless { playbackTimeline.isLive },
-        positionMs = playbackTimeline.currentPosition,
-        durationMs = playbackTimeline.duration
-    )
 
     SeekOverlay(
         currentPosition = playbackTimeline.currentPosition,
         duration = playbackTimeline.duration,
         bufferedPosition = playbackTimeline.bufferedPosition,
         chapters = chapters,
-        showChapterTitle = showChapterTitle,
-        forkThumb = forkThumb
+        showChapterTitle = showChapterTitle
     )
 }
 
