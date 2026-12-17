@@ -35,11 +35,10 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.nuvio.tv.BuildConfig
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -98,13 +97,10 @@ internal object ForkSeekr {
             .build()
     }
 
-    // Downloads run here, not in the overlay's composition: the overlay hides after a few
-    // seconds and must not throw away a sheet that was almost downloaded.
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val tracks = ConcurrentHashMap<String, Track>()
     private val missing = ConcurrentHashMap<String, Long>()
-    private val trackJobs = ConcurrentHashMap<String, Deferred<Track?>>()
-    private val sheetJobs = ConcurrentHashMap<String, Deferred<Bitmap?>>()
+    private val trackLock = Mutex()
+    private val sheetLock = Mutex()
     private val sheets = LruCache<String, Bitmap>(2)
     private val tiles = LruCache<String, ImageBitmap>(60)
 
@@ -139,19 +135,18 @@ internal object ForkSeekr {
         if (durationMs <= 0) return null
         val key = trackKey(title, durationMs)
         tracks[key]?.let { return it }
-        val missedAt = missing[key]
-        if (missedAt != null && System.currentTimeMillis() - missedAt < RETRY_MISSING_MS) return null
-        val job = trackJobs.getOrPut(key) {
-            scope.async {
-                val loaded = runCatching { fetchTrack(key) }
-                    .onFailure { Log.w(TAG, "TRACK error ${title.query}: ${it.message}") }
-                    .getOrNull()
-                if (loaded == null) missing[key] = System.currentTimeMillis() else tracks[key] = loaded
-                trackJobs.remove(key)
-                loaded
+        return trackLock.withLock {
+            tracks[key]?.let { return@withLock it }
+            val missedAt = missing[key]
+            if (missedAt != null && System.currentTimeMillis() - missedAt < RETRY_MISSING_MS) {
+                return@withLock null
             }
+            val loaded = runCatching { withContext(Dispatchers.IO) { fetchTrack(key) } }
+                .onFailure { Log.w(TAG, "TRACK error ${title.query}: ${it.message}") }
+                .getOrNull()
+            if (loaded == null) missing[key] = System.currentTimeMillis() else tracks[key] = loaded
+            loaded
         }
-        return job.await()
     }
 
     private fun fetchTrack(key: String): Track? {
@@ -229,22 +224,20 @@ internal object ForkSeekr {
 
     suspend fun tile(cue: Cue): ImageBitmap? {
         tiles.get(cue.key)?.let { return it }
-        val sheet = sheets.get(cue.sheetUrl) ?: sheetJobs.getOrPut(cue.sheetUrl) {
-            scope.async {
-                val bitmap = runCatching { downloadSheet(cue.sheetUrl) }
-                    .onFailure { Log.w(TAG, "SHEET error: ${it.message}") }
-                    .getOrNull()
-                if (bitmap != null) sheets.put(cue.sheetUrl, bitmap)
-                sheetJobs.remove(cue.sheetUrl)
-                bitmap
-            }
-        }.await() ?: return null
-        val x = cue.x.coerceIn(0, sheet.width - 1)
-        val y = cue.y.coerceIn(0, sheet.height - 1)
-        val w = cue.w.coerceAtMost(sheet.width - x)
-        val h = cue.h.coerceAtMost(sheet.height - y)
-        if (w <= 0 || h <= 0) return null
-        return Bitmap.createBitmap(sheet, x, y, w, h).asImageBitmap().also { tiles.put(cue.key, it) }
+        return sheetLock.withLock {
+            tiles.get(cue.key)?.let { return@withLock it }
+            val sheet = sheets.get(cue.sheetUrl) ?: runCatching {
+                withContext(Dispatchers.IO) { downloadSheet(cue.sheetUrl) }
+            }.onFailure { Log.w(TAG, "SHEET error: ${it.message}") }.getOrNull()?.also {
+                sheets.put(cue.sheetUrl, it)
+            } ?: return@withLock null
+            val x = cue.x.coerceIn(0, sheet.width - 1)
+            val y = cue.y.coerceIn(0, sheet.height - 1)
+            val w = cue.w.coerceAtMost(sheet.width - x)
+            val h = cue.h.coerceAtMost(sheet.height - y)
+            if (w <= 0 || h <= 0) return@withLock null
+            Bitmap.createBitmap(sheet, x, y, w, h).asImageBitmap().also { tiles.put(cue.key, it) }
+        }
     }
 
     private fun downloadSheet(url: String): Bitmap? {
