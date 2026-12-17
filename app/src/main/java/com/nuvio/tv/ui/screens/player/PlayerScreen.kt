@@ -2971,13 +2971,11 @@ private fun PlayerControlsOverlay(
                         uiState.title
                     }
 
-                    Text(
-                        text = displayName,
-                        modifier = Modifier.reportRightEdge("name", titleRights),
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    // Fork: the title's logo in place of the text title (text if no logo).
+                    ForkPlayerTitle(
+                        name = displayName,
+                        logoUrl = uiState.logo,
+                        modifier = Modifier.reportRightEdge("name", titleRights)
                     )
 
                     if (uiState.currentSeason != null && uiState.currentEpisode != null) {
