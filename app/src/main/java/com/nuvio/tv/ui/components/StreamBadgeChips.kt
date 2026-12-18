@@ -161,6 +161,7 @@ private fun StreamFileSizeBadge(bytes: Long) {
             mbTemplate.format(round(mib).toInt().toString())
         }
     }
+    ForkSizeBadge(label); return // fork: badge-style size chip
     Box(
         modifier = Modifier
             .height(20.dp)
