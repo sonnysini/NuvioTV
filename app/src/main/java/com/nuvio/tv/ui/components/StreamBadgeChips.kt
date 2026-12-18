@@ -124,8 +124,7 @@ fun StreamBadgeChips(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .clipToBounds()
-            .then(if (focused) Modifier.basicMarquee(iterations = Int.MAX_VALUE, velocity = MarqueeVelocity, spacing = MarqueeSpacing(36.dp)) else Modifier)
+            .forkBadgeMarquee(active = focused) // fork: was basicMarquee, which never started here
             .then(if (chipAlpha < 1f) Modifier.alpha(chipAlpha) else Modifier),
         contentAlignment = Alignment.CenterStart
     ) {
