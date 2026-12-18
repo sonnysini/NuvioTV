@@ -664,7 +664,7 @@ fun SourcePrefetchBadges(
     }
 }
 
-/** The file size, drawn like an outlined quality badge: white outline and bold white text. */
+/** The file size, drawn like the badge pack's grey badges (see ForkSizeBadge). */
 @Composable
 private fun SizeChip(bytes: Long) {
     val gib = bytes.toDouble() / (1024.0 * 1024.0 * 1024.0)
@@ -673,21 +673,7 @@ private fun SizeChip(bytes: Long) {
     } else {
         String.format(java.util.Locale.ITALY, "%d MB", (bytes / (1024L * 1024L)))
     }
-    Box(
-        modifier = Modifier
-            .height(20.dp)
-            .border(1.5.dp, Color.White, RoundedCornerShape(6.dp))
-            .padding(horizontal = 7.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = Color.White,
-            maxLines = 1
-        )
-    }
+    com.nuvio.tv.ui.components.ForkSizeBadge(label)
 }
 
 /** Round button styled like the hero's own: a spinner while searching, a bolt once ready. */
