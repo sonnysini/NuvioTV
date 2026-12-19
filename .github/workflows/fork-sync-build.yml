@@ -182,6 +182,7 @@ jobs:
           --tests 'com.nuvio.tv.ui.screens.player.ForkAudioUpgradeTest'
           --tests 'com.nuvio.tv.core.streams.ForkBadgeConsistencyTest'
           --tests 'com.nuvio.tv.core.player.dvmkv.MatroskaEarlyDtsScanWindowTest'
+          --tests 'com.nuvio.tv.core.forkapi.ForkSettingsCodecTest'
           :app:assembleFullRelease --stacktrace
 
       - name: Publish release
