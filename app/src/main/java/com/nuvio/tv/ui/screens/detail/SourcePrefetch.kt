@@ -573,6 +573,9 @@ fun SourcePrefetchInfo(
     episode: Int?,
     enabled: Boolean,
     modifier: Modifier = Modifier,
+    // Fork: OK on the ready bolt opens the source list (manual pick).
+    onClick: () -> Unit = {},
+    onFocused: () -> Unit = {},
     viewModel: SourcePrefetchViewModel = hiltViewModel()
 ) {
     LaunchedEffect(type, videoId, contentId, season, episode, enabled) {
@@ -583,9 +586,9 @@ fun SourcePrefetchInfo(
     // Fork: a link already prepared in this session shows the bolt straight away.
     val remembered = ForkPrefetchMemory.get(ForkPrefetchMemory.key(type, videoId))
     when (state) {
-        is SourcePrefetchState.Ready -> PrefetchButton(ready = true, modifier = modifier)
+        is SourcePrefetchState.Ready -> PrefetchButton(ready = true, modifier = modifier, onClick = onClick, onFocused = onFocused)
         is SourcePrefetchState.Searching, SourcePrefetchState.Hidden ->
-            if (remembered != null) PrefetchButton(ready = true, modifier = modifier)
+            if (remembered != null) PrefetchButton(ready = true, modifier = modifier, onClick = onClick, onFocused = onFocused)
             else if (state is SourcePrefetchState.Searching) PrefetchButton(ready = false, modifier = modifier)
         SourcePrefetchState.NotFound -> Unit
     }
@@ -608,12 +611,17 @@ fun sourcePrefetchBadgeSpace(
     // Fork: a link already prepared in this session keeps its room from the first frame, so the
     // hero does not grow again (upstream animates its height only when the target changes).
     val remembered = ForkPrefetchMemory.get(ForkPrefetchMemory.key(type, videoId))
-    val show = state is SourcePrefetchState.Ready ||
-        (remembered != null && state != SourcePrefetchState.NotFound)
+    val ready = state as? SourcePrefetchState.Ready
+        ?: remembered?.takeIf { state != SourcePrefetchState.NotFound }
+    // Fork: a source with no badges, no size and no name would leave an empty gap.
+    val show = ready != null && ready.hasContent()
     return if (enabled && show) BADGE_ROW_HEIGHT + BADGE_ROW_TOP + BADGE_ROW_BOTTOM else 0.dp
 }
 
-/** The prepared stream's quality badges and size, between the hero actions and the director line. */
+private fun SourcePrefetchState.Ready.hasContent(): Boolean =
+    badges.isNotEmpty() || sourceName.isNotBlank() || (showFileSizeBadge && (fileSizeBytes ?: 0L) > 0L)
+
+/** The prepared stream's quality badges, size and source, between the hero actions and the director line. */
 @Composable
 fun SourcePrefetchBadges(
     space: Dp,
@@ -660,6 +668,8 @@ fun SourcePrefetchBadges(
             )
             val size = shown.fileSizeBytes?.takeIf { shown.showFileSizeBadge && it > 0 }
             if (size != null) SizeChip(size)
+            // Fork: which addon / plugin the prepared link comes from, in the size badge's style.
+            if (shown.sourceName.isNotBlank()) com.nuvio.tv.ui.components.ForkTextBadge(shown.sourceName.trim())
         }
     }
 }
@@ -679,15 +689,33 @@ private fun SizeChip(bytes: Long) {
 /** Round button styled like the hero's own: a spinner while searching, a bolt once ready. */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun PrefetchButton(ready: Boolean, modifier: Modifier) {
+private fun PrefetchButton(
+    ready: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit = {},
+    onFocused: () -> Unit = {}
+) {
+    // Fork: once ready the bolt is focusable like the other hero buttons; OK opens the source list.
     IconButton(
-        onClick = {},
+        onClick = { if (ready) onClick() },
         modifier = modifier
             .size(NuvioTheme.spacing.xxxl)
-            .focusProperties { canFocus = false },
+            .onFocusChanged { if (it.isFocused) onFocused() }
+            .focusProperties {
+                canFocus = ready
+                up = FocusRequester.Cancel
+            },
         colors = IconButtonDefaults.colors(
             containerColor = NuvioTheme.colors.BackgroundCard,
-            contentColor = NuvioTheme.colors.TextPrimary
+            focusedContainerColor = NuvioTheme.colors.Secondary,
+            contentColor = NuvioTheme.colors.TextPrimary,
+            focusedContentColor = NuvioTheme.colors.OnSecondary
+        ),
+        border = IconButtonDefaults.border(
+            focusedBorder = androidx.tv.material3.Border(
+                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                shape = CircleShape
+            )
         ),
         shape = IconButtonDefaults.shape(shape = CircleShape)
     ) {
