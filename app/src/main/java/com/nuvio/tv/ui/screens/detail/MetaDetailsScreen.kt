@@ -2838,7 +2838,14 @@ private fun MetaDetailsContent(
                                 contentId = meta.id,
                                 season = heroVideo?.season,
                                 episode = heroVideo?.episode,
-                                enabled = isPlayEnabled && !shufflePoolEmpty
+                                enabled = isPlayEnabled && !shufflePoolEmpty,
+                                // fork (sonnysini): OK on the bolt = pick the source by hand
+                                onClick = { heroPlayManualClick() },
+                                onFocused = {
+                                    if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                                        coroutineScope.launch { listState.animateScrollToItem(0) }
+                                    }
+                                }
                             )
                         },
                         forkBelowActions = {

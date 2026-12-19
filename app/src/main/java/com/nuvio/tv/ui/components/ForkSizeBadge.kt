@@ -65,3 +65,29 @@ internal fun ForkSizeBadge(label: String) {
         )
     }
 }
+
+/** Fork: plain text in the size badge's style (all bold), e.g. the prepared link's source name. */
+@Composable
+internal fun ForkTextBadge(text: String) {
+    val fontSize = with(LocalDensity.current) { 13.3.dp.toSp() }
+    val shown = if (text.length > 22) text.take(21).trimEnd() + "…" else text
+    Box(
+        modifier = Modifier
+            .height(20.dp)
+            .border(1.dp, ForkSizeBadgeGrey, ForkSizeBadgeShape)
+            .padding(horizontal = 5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = shown,
+            style = TextStyle(
+                fontFamily = Figtree,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = fontSize,
+                letterSpacing = (-0.04).em,
+                color = ForkSizeBadgeGrey
+            ),
+            maxLines = 1
+        )
+    }
+}
