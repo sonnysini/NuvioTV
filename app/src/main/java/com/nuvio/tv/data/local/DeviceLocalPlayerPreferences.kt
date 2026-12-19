@@ -32,7 +32,7 @@ import javax.inject.Singleton
 class DeviceLocalPlayerPreferences @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
-    private val store: DataStore<Preferences> = PreferenceDataStoreFactory.create(
+    internal val store: DataStore<Preferences> = // fork (sonnysini): internal for ForkSettings PreferenceDataStoreFactory.create(
         corruptionHandler = androidx.datastore.core.handlers.ReplaceFileCorruptionHandler {
             androidx.datastore.preferences.core.emptyPreferences()
         }

@@ -1,12 +1,13 @@
 package com.nuvio.tv.core.forkapi
 
-// Fork feature (sonnysini): read-only diagnostics API on the LAN.
+// Fork feature (sonnysini): diagnostics + settings API on the LAN.
 // Self-contained: upstream files only register what is on screen (one line each).
 //
 //   GET /state    screen, app version, player and stream-screen summaries
 //   GET /player   what the player is really playing (video/audio format, tracks, position)
 //   GET /streams  the stream screen's sources, statuses, priority levels and autoplay pick
 //   GET /log      the app's own Fork* log lines (?lines=300&grep=ForkStream)
+//   GET|POST /settings, /prefs   every app setting, read and write (see ForkSettings.kt)
 //
 // Every request needs the token shown in Settings (header X-Token or ?token=).
 
@@ -52,6 +53,7 @@ object ForkApi {
     private const val KEY_TOKEN = "token"
 
     private var prefs: SharedPreferences? = null
+    @Volatile private var settings: ForkSettings? = null
     private var server: Server? = null
     private val _enabled = MutableStateFlow(false)
     val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
@@ -68,6 +70,7 @@ object ForkApi {
     fun init(context: Context) {
         val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         prefs = p
+        settings = ForkSettings(context.applicationContext)
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
             PlayerSessionTracker.isSessionOpen.collect { playerOpen = it }
         }
@@ -403,11 +406,15 @@ object ForkApi {
             if (given != token()) {
                 return newFixedLengthResponse(Response.Status.UNAUTHORIZED, MIME_PLAINTEXT, "token required\n")
             }
+            val path = session.uri.trimEnd('/')
+            if (path == "/settings" || path.startsWith("/settings/") || path == "/prefs" || path.startsWith("/prefs/")) {
+                return settingsRoute(session, path)
+            }
             if (session.method != Method.GET) {
                 return newFixedLengthResponse(Response.Status.METHOD_NOT_ALLOWED, MIME_PLAINTEXT, "read-only\n")
             }
             return runCatching {
-                when (session.uri.trimEnd('/')) {
+                when (path) {
                     "", "/state" -> json(state())
                     "/player" -> json(player())
                     "/streams" -> json(streams())
@@ -415,10 +422,41 @@ object ForkApi {
                         Response.Status.OK, "text/plain; charset=utf-8",
                         log(session.parms["lines"]?.toIntOrNull() ?: 300, session.parms["grep"]) + "\n"
                     )
-                    else -> newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "endpoints: /state /player /streams /log\n")
+                    else -> newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "endpoints: /state /player /streams /log /settings /prefs\n")
                 }
             }.getOrElse {
                 newFixedLengthResponse(Response.Status.INTERNAL_ERROR, MIME_PLAINTEXT, "error: ${it.message}\n")
+            }
+        }
+
+        private fun settingsRoute(session: IHTTPSession, path: String): Response {
+            val s = settings ?: return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, MIME_PLAINTEXT, "not ready\n")
+            val reveal = session.parms["reveal"] == "1"
+            val profile = session.parms["profile"]
+            val isPrefs = path.startsWith("/prefs")
+            val name = path.substringAfter(if (isPrefs) "/prefs" else "/settings").trim('/')
+            return runCatching {
+                when (session.method) {
+                    Method.GET -> json(
+                        when {
+                            name.isEmpty() && isPrefs -> s.prefsIndex()
+                            name.isEmpty() -> s.index()
+                            isPrefs -> s.readPrefs(name, reveal)
+                            else -> s.read(name, profile, reveal)
+                        }
+                    )
+                    Method.POST -> {
+                        if (name.isEmpty()) throw ForkSettingsCodec.WriteError("POST needs a store name")
+                        val files = HashMap<String, String>()
+                        session.parseBody(files)
+                        val body = files["postData"] ?: throw ForkSettingsCodec.WriteError("empty body")
+                        json(if (isPrefs) s.writePrefs(name, body) else s.write(name, profile, body))
+                    }
+                    else -> newFixedLengthResponse(Response.Status.METHOD_NOT_ALLOWED, MIME_PLAINTEXT, "GET or POST\n")
+                }
+            }.getOrElse {
+                val status = if (it is ForkSettingsCodec.WriteError) Response.Status.BAD_REQUEST else Response.Status.INTERNAL_ERROR
+                newFixedLengthResponse(status, "application/json; charset=utf-8", gson.toJson(mapOf("error" to it.message)) + "\n")
             }
         }
 
