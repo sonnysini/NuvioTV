@@ -11,13 +11,13 @@ import kotlinx.coroutines.flow.flow
 /**
  * Fork (sonnysini): level-gated source search.
  *
- * Addons are asked one priority level at a time (level 1 first). After each level the results
- * gathered so far go to [run]'s `accept` (the autoplay pick); the first accepted level ends the
- * search, so lower levels are never contacted. When no level is accepted the last step asks
- * everything else at once: unranked addons, plugins, Usenet and servers.
+ * Only the level-1 addons are asked first. When their results hold something the autoplay
+ * takes ([run]'s `accept`), the search ends there and nobody else is contacted. Otherwise
+ * everything else is asked at once: the other levels, unranked addons, plugins, Usenet and servers
+ * (the autoplay pick still follows the levels).
  *
- * Used by the detail page, poster-focus prefetch and autoplay. Manual source lists keep the
- * normal (all sources) search.
+ * Used by the detail page (and Continue Watching prewarm) and by autoplay from Play, so Play reuses
+ * the detail page's search. Manual source lists keep the normal (all sources) search.
  */
 internal object ForkGatedSearch {
     const val SEARCH_MODE = "forkGated"
@@ -30,7 +30,7 @@ internal object ForkGatedSearch {
     ): Flow<NetworkResult<List<AddonStreams>>> = flow {
         emit(NetworkResult.Loading)
         val byLevel = addons.groupBy { AutoPlayPriority.levelOf(it.displayName) }
-        val ranked = byLevel.keys.filter { it in 1..AutoPlayPriority.MAX_LEVEL }.sorted()
+        val ranked = byLevel.keys.filter { it in 1..AutoPlayPriority.MAX_LEVEL }.sorted().take(1)
         val done = mutableListOf<AddonStreams>()
         var lastError: String? = null
 
