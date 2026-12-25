@@ -29,7 +29,11 @@ interface StreamRepository {
         priorityBingeGroup: String? = null,
         preferredPluginOnly: Boolean = false,
         continuePluginOnly: Boolean = false,
-        contentId: String? = null
+        contentId: String? = null,
+        // Fork (sonnysini): non-null = level-gated search. Addons are asked one priority level at a
+        // time and the search stops at the first level whose results this accepts; plugins, Usenet
+        // and servers only run if no level is accepted. Shared by the detail page and autoplay.
+        forkGate: ((List<AddonStreams>) -> Boolean)? = null
     ): Flow<NetworkResult<List<AddonStreams>>>
 
     /**

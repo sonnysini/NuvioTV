@@ -909,7 +909,28 @@ class StreamScreenViewModel @Inject constructor(
                     episode = episode,
                     forceRefresh = forceRefresh,
                     priorityBingeGroup = persistedBingeGroup,
-                    contentId = contentId
+                    contentId = contentId,
+                    // Fork (sonnysini): autoplay asks level 1 first, lower levels only when needed;
+                    // a manual source list (manualSelection) keeps asking every source.
+                    forkGate = if (!manualSelection && directAutoPlayFlowEnabledForSession &&
+                        playerSettings.streamAutoPlayMode != StreamAutoPlayMode.MANUAL
+                    ) {
+                        { groups ->
+                            StreamAutoPlaySelector.selectAutoPlayStream(
+                                streams = StreamAutoPlaySelector.orderAddonStreams(
+                                    groups, sourceOrder, preferredServerNames
+                                ).flattenInSearchOrder(),
+                                mode = playerSettings.streamAutoPlayMode,
+                                regexPattern = playerSettings.streamAutoPlayRegex,
+                                source = playerSettings.streamAutoPlaySource,
+                                installedAddonNames = installedAddonOrder.toSet(),
+                                selectedAddons = playerSettings.streamAutoPlaySelectedAddons,
+                                selectedPlugins = playerSettings.streamAutoPlaySelectedPlugins,
+                                preferredBingeGroup = persistedBingeGroup,
+                                preferBingeGroupInSelection = persistedBingeGroup != null
+                            ) != null
+                        }
+                    } else null
                 ).collect { result ->
                     when (result) {
                         is NetworkResult.Success -> {

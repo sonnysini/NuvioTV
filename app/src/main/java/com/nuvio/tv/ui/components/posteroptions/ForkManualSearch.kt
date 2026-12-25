@@ -76,7 +76,23 @@ object ForkManualSearch {
         }
     }
 
-    private suspend fun resolveRoute(context: Context, item: MetaPreview): String? {
+    /** What a poster opens: the movie, or the series episode to continue. */
+    internal data class Target(
+        val type: String,
+        val contentId: String,
+        val videoId: String,
+        val season: Int?,
+        val episode: Int?,
+        val title: String,
+        val episodeTitle: String?,
+        val runtime: Int?,
+        val poster: String?,
+        val backdrop: String?,
+        val logo: String?,
+        val year: String?
+    )
+
+    internal suspend fun resolveTarget(context: Context, item: MetaPreview): Target? {
         val deps = EntryPointAccessors.fromApplication(context, ForkManualSearchEntryPoint::class.java)
         val isSeries = isSeriesLikeType(item.apiType)
         val contentId = canonicalId(deps.tmdbService(), item, isSeries)
@@ -84,17 +100,10 @@ object ForkManualSearch {
         val year = Regex("(\\d{4})").find(item.releaseInfo.orEmpty())?.groupValues?.getOrNull(1)
 
         if (!isSeries) {
-            return Screen.Stream.createRoute(
-                videoId = contentId,
-                contentType = contentType,
-                title = item.name,
-                poster = item.poster,
-                backdrop = item.backdropUrl,
-                logo = item.logo,
-                year = year,
-                contentId = contentId,
-                contentName = item.name,
-                manualSelection = true
+            return Target(
+                type = contentType, contentId = contentId, videoId = contentId, season = null, episode = null,
+                title = item.name, episodeTitle = null, runtime = null,
+                poster = item.poster, backdrop = item.backdropUrl, logo = item.logo, year = year
             )
         }
 
@@ -110,21 +119,31 @@ object ForkManualSearch {
             deps.watchProgressRepository().getAllEpisodeProgress(contentId).first()
         }.getOrDefault(emptyMap())
         val target = pickEpisode(regular, progress)
+        return Target(
+            type = contentType, contentId = contentId, videoId = target.id,
+            season = target.season, episode = target.episode,
+            title = meta.name.ifBlank { item.name }, episodeTitle = target.title, runtime = target.runtime,
+            poster = item.poster ?: meta.poster, backdrop = item.backdropUrl ?: meta.background,
+            logo = item.logo ?: meta.logo, year = year
+        )
+    }
 
+    private suspend fun resolveRoute(context: Context, item: MetaPreview): String? {
+        val t = resolveTarget(context, item) ?: return null
         return Screen.Stream.createRoute(
-            videoId = target.id,
-            contentType = contentType,
-            title = meta.name.ifBlank { item.name },
-            poster = item.poster ?: meta.poster,
-            backdrop = item.backdropUrl ?: meta.background,
-            logo = item.logo ?: meta.logo,
-            season = target.season,
-            episode = target.episode,
-            episodeName = target.title,
-            year = year,
-            contentId = contentId,
-            contentName = meta.name.ifBlank { item.name },
-            runtime = target.runtime,
+            videoId = t.videoId,
+            contentType = t.type,
+            title = t.title,
+            poster = t.poster,
+            backdrop = t.backdrop,
+            logo = t.logo,
+            season = t.season,
+            episode = t.episode,
+            episodeName = t.episodeTitle,
+            year = t.year,
+            contentId = t.contentId,
+            contentName = t.title,
+            runtime = t.runtime,
             manualSelection = true
         )
     }
