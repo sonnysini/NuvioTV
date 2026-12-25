@@ -435,6 +435,7 @@ fun HomeScreen(
     }
 
     val selectedPoster = posterOptionsTarget
+    val forkContext = androidx.compose.ui.platform.LocalContext.current
     if (selectedPoster != null) {
         val item = selectedPoster.item
         val statusKey = homeItemStatusKey(item.id, item.apiType)
@@ -464,6 +465,10 @@ fun HomeScreen(
                 } else {
                     viewModel.togglePosterMovieWatched(item)
                 }
+                posterOptionsTarget = null
+            },
+            onManualSearch = {
+                com.nuvio.tv.ui.components.posteroptions.ForkManualSearch.open(forkContext, item)
                 posterOptionsTarget = null
             }
         )

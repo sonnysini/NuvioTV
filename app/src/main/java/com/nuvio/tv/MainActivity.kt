@@ -1048,6 +1048,13 @@ open class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    // Fork: "Ricerca manuale" from a poster long-press menu → source list.
+                    LaunchedEffect(navController) {
+                        com.nuvio.tv.ui.components.posteroptions.ForkManualSearch.routes.collect { route ->
+                            navController.navigate(route)
+                        }
+                    }
+
                     // Navigate to content when launched from the Continue Watching channel row.
                     LaunchedEffect(navController) {
                         if (launchContentId != null && launchContentType != null && layoutChosen) {
