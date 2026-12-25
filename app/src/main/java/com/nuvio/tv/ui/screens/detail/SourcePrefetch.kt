@@ -327,7 +327,7 @@ class SourcePrefetchViewModel @Inject constructor(
         // show it again with the stream's own badges.
         var cachedLinkMatched = cachedLink == null
 
-        suspend fun pick(groups: List<AddonStreams>): Stream? {
+        fun pick(groups: List<AddonStreams>): Stream? {
             val ordered = StreamAutoPlaySelector.orderAddonStreams(groups, installedAddonOrder, preferredServerNames)
             return StreamAutoPlaySelector.selectAutoPlayStream(
                 streams = ordered.flatMap { it.streams },
@@ -366,7 +366,9 @@ class SourcePrefetchViewModel @Inject constructor(
             videoId = t.videoId,
             season = t.season,
             episode = t.episode,
-            priorityBingeGroup = persistedBingeGroup
+            priorityBingeGroup = persistedBingeGroup,
+            // Fork: only level 1 is asked; lower levels only when it has nothing the autoplay takes.
+            forkGate = { groups -> pick(groups) != null }
         ).collect { result ->
             if (result !is NetworkResult.Success) return@collect
             val cached = cachedLink

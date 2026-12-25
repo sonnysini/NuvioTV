@@ -116,10 +116,16 @@ class StreamRepositoryImpl @Inject constructor(
         priorityBingeGroup: String?,
         preferredPluginOnly: Boolean,
         continuePluginOnly: Boolean,
-        contentId: String?
+        contentId: String?,
+        forkGate: ((List<AddonStreams>) -> Boolean)?
     ): Flow<NetworkResult<List<AddonStreams>>> = flow {
         val sourceConfiguration = captureSourceConfiguration()
         val isNativeServerRequest = serverStreams.isNativeRequest(videoId)
+        // Fork (sonnysini): level gating only for a plain search with levels configured.
+        val gate = forkGate?.takeIf {
+            com.nuvio.tv.core.player.AutoPlayPriority.isActive && !isNativeServerRequest &&
+                !preferredPluginOnly && !continuePluginOnly
+        }
         val requestKey = buildStreamSearchRequestKey(
             sourceConfiguration,
             type,
@@ -129,13 +135,40 @@ class StreamRepositoryImpl @Inject constructor(
             preferredPluginOnly,
             continuePluginOnly,
             priorityBingeGroup
-        )
+        ).let { if (gate != null) it.copy(searchMode = ForkGatedSearch.SEARCH_MODE) else it }
 
         emitAll(
             streamSearchSessions.observe(
                 key = requestKey,
                 forceRefresh = forceRefresh
             ) {
+                if (gate != null) {
+                    return@observe ForkGatedSearch.run(
+                        addons = sourceConfiguration.addons.filter { it.supportsStreamResource(type, videoId) },
+                        accept = gate
+                    ) { stepAddons, includeOthers ->
+                        fetchStreamsFromAllSources(
+                            type = type,
+                            videoId = videoId,
+                            season = season,
+                            episode = episode,
+                            addons = stepAddons,
+                            debridSettings = sourceConfiguration.debridSettings,
+                            usenetSources = if (includeOthers) sourceConfiguration.usenetSources else UsenetSourceConfiguration(),
+                            hasCompatiblePlugins = includeOthers &&
+                                sourceConfiguration.pluginsEnabled &&
+                                sourceConfiguration.enabledScrapers.any { scraper -> scraper.supportsType(type) },
+                            serverSources = if (includeOthers) {
+                                serverStreams.sources(type, videoId, season, episode, forceRefresh,
+                                    sourceConfiguration.debridSettings)
+                            } else emptyList(),
+                            priorityBingeGroup = priorityBingeGroup,
+                            preferredPluginOnly = false,
+                            continuePluginOnly = false,
+                            contentId = contentId
+                        )
+                    }
+                }
                 fetchStreamsFromAllSources(
                     type = type,
                     videoId = videoId,
@@ -184,12 +217,14 @@ class StreamRepositoryImpl @Inject constructor(
         season: Int?,
         episode: Int?,
         priorityBingeGroup: String?
-    ) = streamSearchSessions.cancelIncomplete(
-        buildStreamSearchRequestKey(
+    ) {
+        val key = buildStreamSearchRequestKey(
             captureSourceConfiguration(), type, videoId, season, episode,
             priorityBingeGroup = priorityBingeGroup
         )
-    )
+        streamSearchSessions.cancelIncomplete(key)
+        streamSearchSessions.cancelIncomplete(key.copy(searchMode = ForkGatedSearch.SEARCH_MODE))
+    }
 
     private fun buildStreamSearchRequestKey(
         sourceConfiguration: StreamSourceConfigurationSnapshot,
