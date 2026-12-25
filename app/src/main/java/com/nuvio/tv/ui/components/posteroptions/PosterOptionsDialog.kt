@@ -35,7 +35,8 @@ fun PosterOptionsDialog(
     onDetails: () -> Unit,
     onToggleLibrary: () -> Unit,
     onManageLists: () -> Unit,
-    onToggleWatched: () -> Unit
+    onToggleWatched: () -> Unit,
+    onManualSearch: (() -> Unit)? = null
 ) {
     val primaryFocusRequester = remember { FocusRequester() }
 
@@ -59,6 +60,19 @@ fun PosterOptionsDialog(
             )
         ) {
             Text(stringResource(R.string.cw_action_go_to_details))
+        }
+
+        if (onManualSearch != null) {
+            Button(
+                onClick = onManualSearch,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.colors(
+                    containerColor = NuvioTheme.colors.BackgroundCard,
+                    contentColor = NuvioTheme.colors.TextPrimary
+                )
+            ) {
+                Text("Ricerca manuale")
+            }
         }
 
         Button(
@@ -117,6 +131,7 @@ fun PosterOptionsHost(
     onNavigateToDetail: (id: String, type: String, addonBaseUrl: String) -> Unit
 ) {
     val target = state.target
+    val forkContext = androidx.compose.ui.platform.LocalContext.current
     if (target != null) {
         val isSeries = isSeriesLikeType(target.apiType)
         PosterOptionsDialog(
@@ -141,6 +156,10 @@ fun PosterOptionsHost(
                 } else {
                     controller.toggleMovieWatched()
                 }
+                controller.dismiss()
+            },
+            onManualSearch = {
+                ForkManualSearch.open(forkContext, target)
                 controller.dismiss()
             }
         )
