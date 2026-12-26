@@ -54,4 +54,39 @@ class ForkTailBufferTest {
         assertEquals(null, ForkLinkPrewarm.totalFromContentRange("bytes 0-0/*"))
         assertEquals(null, ForkLinkPrewarm.totalFromContentRange(null))
     }
+
+    @Test
+    fun headServesTheStartOfTheFileOnly() {
+        val head = HeadBuffer(total, ByteArray(100) { it.toByte() }) // file positions 0..99
+        assertEquals(0L, head.start)
+        assertEquals(100L, head.end)
+        assertEquals(5, head.copy(95, ByteArray(10), 0, 10))
+        assertEquals(-1, head.copy(100, ByteArray(10), 0, 10))
+        val buffer = ByteBuffer.allocate(4)
+        assertEquals(4, head.copy(0, buffer, 10))
+        assertArrayEquals(byteArrayOf(0, 1, 2, 3), buffer.array())
+    }
+
+    @Test
+    fun headCoversTheBiggestHeaderSeen() {
+        // The Dark Knight remux: the player read 822 780 bytes of header before the index.
+        assertTrue(ForkLinkPrewarm.HEAD_KEEP_BYTES >= 822_780)
+        assertEquals(1024 * 1024, ForkLinkPrewarm.HEAD_KEEP_BYTES)
+    }
+
+    @Test
+    fun detailPageTailFitsAnMp4MoovOf25Mb() {
+        val mb = 1024 * 1024
+        assertTrue(ForkLinkPrewarm.MAX_TAIL_BYTES >= 25 * mb)
+        assertEquals(32 * mb, ForkLinkPrewarm.MAX_TAIL_BYTES)
+    }
+
+    @Test
+    fun onlyAMissingServerIsUnreachable() {
+        assertTrue(ForkLinkPrewarm.isUnreachable(java.net.ConnectException("Failed to connect to /192.168.1.101:7171")))
+        assertTrue(ForkLinkPrewarm.isUnreachable(java.net.NoRouteToHostException()))
+        assertTrue(ForkLinkPrewarm.isUnreachable(java.net.UnknownHostException("gone.example")))
+        assertFalse(ForkLinkPrewarm.isUnreachable(java.net.SocketTimeoutException()))
+        assertFalse(ForkLinkPrewarm.isUnreachable(java.io.IOException("unexpected end of stream")))
+    }
 }
