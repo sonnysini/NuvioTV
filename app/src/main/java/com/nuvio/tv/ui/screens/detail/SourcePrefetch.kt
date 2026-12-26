@@ -216,6 +216,9 @@ class SourcePrefetchViewModel @Inject constructor(
     /** Fork: room for a big Matroska index on the detail page; Continue Watching keeps the fixed tail. */
     var maxTailBytes: Int = com.nuvio.tv.ui.screens.player.ForkLinkPrewarm.MAX_TAIL_BYTES
 
+    /** Also keep the file header (1 MB) in memory: the player reads it without a new connection. */
+    var withHead: Boolean = true
+
     fun start(type: String, videoId: String, contentId: String, season: Int?, episode: Int?) {
         val next = PrefetchTarget(type, videoId, contentId, season, episode)
         if (next == target) return
@@ -496,7 +499,7 @@ class SourcePrefetchViewModel @Inject constructor(
         ForkTiming.mark("PREWARM start ${ready.sourceName}")
         prewarmJob = viewModelScope.launch {
             val placeholder = withTimeoutOrNull(PREWARM_TIMEOUT_MS) {
-                com.nuvio.tv.ui.screens.player.ForkLinkPrewarm.prewarm(url, headers, maxTailBytes = maxTailBytes)
+                com.nuvio.tv.ui.screens.player.ForkLinkPrewarm.prewarm(url, headers, maxTailBytes = maxTailBytes, withHead = withHead)
             }
             ForkTiming.mark("PREWARM done placeholder=$placeholder -> READY")
             if (placeholder != null) {
@@ -558,7 +561,7 @@ class SourcePrefetchViewModel @Inject constructor(
 
 /** Backup sources checked after the first one; up to twice as many checks when some turn out dead. */
 private const val BACKUP_SOURCES = 4
-private const val PREWARM_TIMEOUT_MS = 10_000L
+private const val PREWARM_TIMEOUT_MS = 15_000L
 /** Height of the badge row (the stream list's chip height). */
 private val BADGE_ROW_HEIGHT = 20.dp
 /** Same gap as between the title logo and the hero actions (upstream logo bottom padding, spacing.lg). */

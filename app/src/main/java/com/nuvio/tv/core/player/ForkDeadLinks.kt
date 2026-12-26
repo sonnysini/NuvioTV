@@ -42,6 +42,9 @@ object ForkDeadLinks {
      */
     const val NO_ITALIAN = "no_italian"
 
+    /** Name used for a link whose server does not answer at all (connection refused, unknown host). */
+    const val UNREACHABLE = "unreachable"
+
     /** True when [totalBytes] (the whole file, null when unknown) is too small to be a film or an episode. */
     fun isTooSmall(totalBytes: Long?): Boolean =
         totalBytes != null && totalBytes in 1 until MIN_VIDEO_BYTES
@@ -88,6 +91,7 @@ object ForkDeadLinks {
         "429" -> "Fonte non disponibile: troppe richieste al servizio debrid (429)"
         NO_ITALIAN -> "Fonte scartata: il file non ha l'audio in italiano"
         TOO_SMALL -> "Fonte non disponibile: il servizio ha risposto con un video di avviso"
+        UNREACHABLE -> "Fonte non raggiungibile: il server non risponde"
         else -> "Fonte non disponibile (AIOStreams: $name)"
     }
 }
