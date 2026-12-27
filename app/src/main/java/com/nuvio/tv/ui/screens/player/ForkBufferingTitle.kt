@@ -48,9 +48,8 @@ import kotlin.math.cos
 private const val BREATH_PERIOD_MS = 4_000L
 private const val BREATH_AMPLITUDE = 0.04f
 
-/** Loading screen logo: fades in 0.4 s after the screen appears, in 0.7 s (upstream's intended timing). */
-private const val LOADING_LOGO_DELAY_MS = 400L
-private const val LOADING_LOGO_FADE_MS = 700L
+// The loading screen's logo is there from its first frame (the screen's own 250 ms fade-in brings it):
+// a delayed fade left the screen without a logo for most of a quick start (Sonny, 27/12).
 
 /** A rebuffer shorter than this (a quick seek) shows nothing, the title does not flash. */
 private const val REBUFFER_SHOW_DELAY_MS = 300L
@@ -85,7 +84,8 @@ internal class ForkLogoMotion {
  * Fork: fade-in and breath of a loading logo, computed from the frame clock while [running].
  * [loadingScreen] = the loading screen's logo: its start time is shared. A buffering title that
  * [continueLoadingScreen] goes on from that start, so alpha and scale match frame by frame and the
- * handover cannot be seen. Any other start begins from rest (alpha 0, scale 1) after the rebuffer delay.
+ * handover cannot be seen. The loading screen's logo is at full alpha from the start and breathes at once;
+ * any other start begins from rest (alpha 0, scale 1) after the rebuffer delay, then fades in.
  */
 @Composable
 internal fun rememberForkLogoMotion(
@@ -106,11 +106,10 @@ internal fun rememberForkLogoMotion(
         val origin = if (following) ForkLoadingLogo.startNanos else now
         if (loadingScreen) ForkLoadingLogo.startNanos = origin
         val asLoadingScreen = loadingScreen || following
-        val delayMs = if (asLoadingScreen) LOADING_LOGO_DELAY_MS else REBUFFER_SHOW_DELAY_MS
-        val fadeMs = if (asLoadingScreen) LOADING_LOGO_FADE_MS else REBUFFER_FADE_MS
+        val delayMs = if (asLoadingScreen) 0L else REBUFFER_SHOW_DELAY_MS
         while (true) {
             val elapsed = (now - origin) / 1_000_000L
-            motion.alpha.floatValue = logoFade(elapsed, delayMs, fadeMs)
+            motion.alpha.floatValue = if (asLoadingScreen) 1f else logoFade(elapsed, delayMs, REBUFFER_FADE_MS)
             motion.scale.floatValue = forkLoadingPulseScale(elapsed - delayMs)
             now = withFrameNanos { it }
         }
