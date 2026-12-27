@@ -46,6 +46,8 @@ internal object ForkLinkPrewarm {
      * the first bytes after it. 1 MB more on a warm connection: the detail page is not slower.
      */
     internal const val HEAD_KEEP_BYTES = 1024 * 1024
+    /** MP4 padding boxes stepped over to find the media data (one 16-byte request each). */
+    private const val MP4_BOX_HOPS = 3
 
     private data class Entry(val resolvedUrl: String, val atMs: Long)
 
@@ -74,6 +76,16 @@ internal object ForkLinkPrewarm {
     }
 
     fun tailFor(url: String): TailBuffer? = tails[url]
+
+    // Link as given by the addon -> normalized url, for links whose tail got kept.
+    private val preparedLinks = ConcurrentHashMap<String, String>()
+
+    /**
+     * True while [rawUrl] (the addon link) still has its prefetched tail in memory: the detail page
+     * shows a remembered bolt only then, not for a link whose memory went to other titles.
+     */
+    fun isPrepared(rawUrl: String?): Boolean =
+        rawUrl != null && preparedLinks[rawUrl]?.let { tails.containsKey(it) } == true
 
     // Heads live as long as their tail (at most MAX_TAILS of 1 MB), the playing one is never dropped.
     private val heads = ConcurrentHashMap<String, HeadBuffer>()
@@ -230,7 +242,12 @@ internal object ForkLinkPrewarm {
                 // The tail holds the Matroska index the player reads before the first frame.
                 if (withTail && totalLength != null && totalLength >= MIN_TAIL_FILE_BYTES) {
                     val tailStartedAt = SystemClock.elapsedRealtime()
-                    val tailBytes = tailSize(head, totalLength, maxTailBytes)
+                    val headPeek = head
+                    var indexAt = headPeek?.let { ForkStreamIndex.indexPosition(it) }
+                    if (indexAt == null && headPeek != null && maxTailBytes > TAIL_BYTES) {
+                        indexAt = mp4IndexPastPadding(client, call, finalUrl, headPeek, totalLength)
+                    }
+                    val tailBytes = tailSizeAt(indexAt, totalLength, maxTailBytes)
                     val start = totalLength - tailBytes
                     val tailCall = call.newBuilder()
                         .url(finalUrl)
@@ -244,6 +261,8 @@ internal object ForkLinkPrewarm {
                         ) response.body?.bytes() else null
                         if (bytes != null && bytes.size == tailBytes) {
                             keepTail(url, TailBuffer(totalLength, bytes))
+                            if (preparedLinks.size >= MAX_ENTRIES) preparedLinks.clear()
+                            preparedLinks[rawUrl] = url
                         }
                         Log.i(
                             TAG,
@@ -296,10 +315,43 @@ internal object ForkLinkPrewarm {
      * [TAIL_BYTES], or the whole index (Matroska Cues, MP4 moov) when the header says it starts earlier and it fits
      * in [maxTailBytes]. An index bigger than that keeps the fixed tail (the player reads it itself).
      */
-    internal fun tailSize(head: ByteArray?, totalLength: Long, maxTailBytes: Int): Int {
-        val cues = head?.let { ForkStreamIndex.indexPosition(it) } ?: return TAIL_BYTES
+    internal fun tailSize(head: ByteArray?, totalLength: Long, maxTailBytes: Int): Int =
+        tailSizeAt(head?.let { ForkStreamIndex.indexPosition(it) }, totalLength, maxTailBytes)
+
+    /** Same, from the index position ([indexAt] null = unknown). */
+    internal fun tailSizeAt(indexAt: Long?, totalLength: Long, maxTailBytes: Int): Int {
+        val cues = indexAt ?: return TAIL_BYTES
         val needed = totalLength - cues
         return if (needed in (TAIL_BYTES + 1)..maxTailBytes.toLong()) needed.toInt() else TAIL_BYTES
+    }
+
+    /**
+     * MP4 with a padding box past [head] (free/skip/wide): reads the next box headers (16 bytes
+     * each, at most [MP4_BOX_HOPS]) until the media data; the moov starts where the mdat ends.
+     */
+    private fun mp4IndexPastPadding(
+        client: okhttp3.OkHttpClient,
+        call: Request,
+        finalUrl: String,
+        head: ByteArray,
+        totalLength: Long,
+    ): Long? {
+        var pos = ForkStreamIndex.mp4BoxPastHead(head) ?: return null
+        repeat(MP4_BOX_HOPS) {
+            if (pos + 16 > totalLength) return null
+            val boxCall = call.newBuilder().url(finalUrl).header("Range", "bytes=$pos-${pos + 15}").build()
+            val box = client.newCall(boxCall).execute().use { response ->
+                if (response.code != 206) null else response.body?.bytes()?.let { ForkStreamIndex.mp4Box(it) }
+            }
+            Log.i(TAG, "MP4 box at $pos: ${box?.first} size=${box?.second}")
+            when {
+                box == null -> return null
+                box.first == "mdat" -> return (pos + box.second).takeIf { it < totalLength }
+                ForkStreamIndex.isMp4Padding(box.first) -> pos += box.second
+                else -> return null
+            }
+        }
+        return null
     }
 
     /** Connection refused, no route or unknown host: the server is not there (a timeout is not counted). */
