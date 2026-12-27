@@ -74,9 +74,8 @@ fun LoadingOverlay(
         modifier = modifier
     ) {
         val context = LocalContext.current
-        // Fork: the logo's fade-in (0.4 s delay, 0.7 s) and breath on the frame clock, shared with the
-        // buffering title (ForkBufferingTitle.kt). Upstream's animateFloatAsState(1f) started at 1, so
-        // its fade never ran and the logo popped in.
+        // Fork: the logo is there from the start (as upstream, whose animateFloatAsState(1f) never animated)
+        // and breathes on the frame clock, shared with the buffering title (ForkBufferingTitle.kt).
         val logoMotion = rememberForkLogoMotion(running = true, loadingScreen = true)
         val logoAlpha by logoMotion.alpha
         val logoScale by logoMotion.scale
