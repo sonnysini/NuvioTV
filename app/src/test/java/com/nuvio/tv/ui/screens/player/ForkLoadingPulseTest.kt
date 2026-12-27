@@ -7,21 +7,29 @@ import org.junit.Test
 class ForkLoadingPulseTest {
 
     @Test
-    fun pulsesLikeTheLoadingLogo() {
-        // Upstream: 1 -> 1.04 in 2 s, linear, then back (RepeatMode.Reverse).
+    fun breathesBetweenOneAndOnePointZeroFour() {
+        // 4 s cycle: at rest, half way up at 1 s, top at 2 s, half way down at 3 s, rest at 4 s.
         assertEquals(1f, forkLoadingPulseScale(0L), 1e-6f)
-        assertEquals(1.02f, forkLoadingPulseScale(1_000L), 1e-6f)
-        assertEquals(1.04f, forkLoadingPulseScale(2_000L), 1e-6f)
-        assertEquals(1.02f, forkLoadingPulseScale(3_000L), 1e-6f)
-        assertEquals(1f, forkLoadingPulseScale(4_000L), 1e-6f)
+        assertEquals(1.02f, forkLoadingPulseScale(1_000L), 1e-5f)
+        assertEquals(1.04f, forkLoadingPulseScale(2_000L), 1e-5f)
+        assertEquals(1.02f, forkLoadingPulseScale(3_000L), 1e-5f)
+        assertEquals(1f, forkLoadingPulseScale(4_000L), 1e-5f)
     }
 
     @Test
-    fun sameClockSameScale() {
-        // Two logos reading the same frame time are in step, whenever each one started.
-        val now = 123_456_789L
-        assertEquals(forkLoadingPulseScale(now), forkLoadingPulseScale(now + 4_000L * 1_000), 1e-6f)
-        assertEquals(forkLoadingPulseScale(now - 4_000L), forkLoadingPulseScale(now), 1e-6f)
+    fun slowsDownAtBothEnds() {
+        // A sine: near the top and near rest it barely moves (a linear pulse would be at 1.038 / 1.002).
+        assertTrue(forkLoadingPulseScale(1_900L) > 1.0395f)
+        assertTrue(forkLoadingPulseScale(2_100L) > 1.0395f)
+        assertTrue(forkLoadingPulseScale(100L) < 1.0005f)
+        assertTrue(forkLoadingPulseScale(3_900L) < 1.0005f)
+    }
+
+    @Test
+    fun startsFromRestAndRepeats() {
+        assertEquals(1f, forkLoadingPulseScale(-500L), 1e-6f)
+        val t = 123_456L
+        assertEquals(forkLoadingPulseScale(t), forkLoadingPulseScale(t + 4_000L * 25), 1e-6f)
     }
 
     @Test

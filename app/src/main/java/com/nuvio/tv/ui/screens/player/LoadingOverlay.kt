@@ -7,6 +7,7 @@ import com.nuvio.tv.ui.theme.NuvioTheme
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -68,17 +69,17 @@ fun LoadingOverlay(
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn(animationSpec = tween(250)),
-        exit = fadeOut(animationSpec = tween(200)),
+        // Fork: 0.4 s slowing down at the end (was 0.2 s).
+        exit = fadeOut(animationSpec = tween(FORK_LOGO_EXIT_MS, easing = LinearOutSlowInEasing)),
         modifier = modifier
     ) {
         val context = LocalContext.current
-        val logoAlpha by animateFloatAsState(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 700, delayMillis = 400, easing = LinearEasing),
-            label = "loadingLogoAlpha"
-        )
-        // Fork: same 1 -> 1.04 pulse on a shared clock, so the buffering title takes over in step.
-        val logoScale by rememberForkLoadingPulse()
+        // Fork: the logo's fade-in (0.4 s delay, 0.7 s) and breath on the frame clock, shared with the
+        // buffering title (ForkBufferingTitle.kt). Upstream's animateFloatAsState(1f) started at 1, so
+        // its fade never ran and the logo popped in.
+        val logoMotion = rememberForkLogoMotion(running = true, loadingScreen = true)
+        val logoAlpha by logoMotion.alpha
+        val logoScale by logoMotion.scale
         val backdropRequest = remember(context, backdropUrl) {
             backdropUrl?.takeIf { it.isNotBlank() }?.let { url ->
                 ImageRequest.Builder(context)
