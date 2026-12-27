@@ -169,12 +169,18 @@ internal object ForkLinkPrewarm {
         return try {
             runInterruptible(Dispatchers.IO) prewarm@{
                 val client = PlayerPlaybackNetworking.createHttpClient(request.headers)
-                val call = Request.Builder().url(url).header("Range", "bytes=0-${HEAD_BYTES - 1}").apply {
+                // The head comes with the first request: one round trip less before the bolt (was a
+                // separate 1 MB request after the tail, 0.3-0.7 s).
+                val headFirst = withHead && withTail
+                val firstBytes = if (headFirst) HEAD_KEEP_BYTES else HEAD_BYTES
+                val call = Request.Builder().url(url).header("Range", "bytes=0-${firstBytes - 1}").apply {
                     if (request.headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
                         header("User-Agent", PlayerMediaSourceFactory.DEFAULT_USER_AGENT)
                     }
                 }.build()
                 var head: ByteArray? = null
+                // The 1 MB head read with the first request, kept after the tail (heads live with their tail).
+                var firstHead: HeadBuffer? = null
                 // TorBox often answers 400 to the first hit and 206 a moment later: one retry.
                 var first = client.newCall(call).execute()
                 answered = true
@@ -237,6 +243,11 @@ internal object ForkLinkPrewarm {
                     }
                     if (response.isSuccessful && redirected) remember(url, finalUrl)
                     if (response.isSuccessful) markReady(url)
+                    if (headFirst && response.code == 206 && total != null && total >= MIN_TAIL_FILE_BYTES &&
+                        response.header("Content-Range")?.startsWith("bytes 0-") == true
+                    ) {
+                        firstHead = readFirstHead(response, total)
+                    }
                     finalUrl to total.takeIf { response.code == 206 }
                 }
                 // The tail holds the Matroska index the player reads before the first frame.
@@ -272,7 +283,11 @@ internal object ForkLinkPrewarm {
                     }
                 }
                 // The head holds the file header: the player reads it from memory, not from a new connection.
-                if (withHead && withTail && totalLength != null && totalLength >= MIN_TAIL_FILE_BYTES) {
+                val readHead = firstHead
+                if (readHead != null && totalLength != null) {
+                    keepHead(url, readHead)
+                } else if (withHead && withTail && totalLength != null && totalLength >= MIN_TAIL_FILE_BYTES) {
+                    // The first answer was shorter than asked: the head on its own request, as before.
                     val headStartedAt = SystemClock.elapsedRealtime()
                     val headBytes = HEAD_KEEP_BYTES
                     val headCall = call.newBuilder()
@@ -309,6 +324,29 @@ internal object ForkLinkPrewarm {
                 ForkDeadLinks.UNREACHABLE
             } else null
         }
+    }
+
+    /**
+     * The rest of the first answer up to [HEAD_KEEP_BYTES] (its first 64 KB were only peeked), or null when the
+     * server sent less. A read error keeps the prewarm going: the tail comes on a new connection.
+     */
+    private fun readFirstHead(response: okhttp3.Response, totalLength: Long): HeadBuffer? {
+        val startedAt = SystemClock.elapsedRealtime()
+        val bytes = try {
+            response.body?.bytes()
+        } catch (e: java.io.IOException) {
+            // A plain InterruptedIOException is the prewarm being cancelled: stop there.
+            if (e is java.io.InterruptedIOException && e !is java.net.SocketTimeoutException) throw e
+            Log.w(TAG, "HEAD with first request failed: ${e.javaClass.simpleName}")
+            null
+        }
+        val kept = bytes?.takeIf { it.size == HEAD_KEEP_BYTES }
+        Log.i(
+            TAG,
+            "HEAD code=206 kept=${kept != null} bytes=$HEAD_KEEP_BYTES " +
+                "ms=${SystemClock.elapsedRealtime() - startedAt} first=true"
+        )
+        return kept?.let { HeadBuffer(totalLength, it) }
     }
 
     /**

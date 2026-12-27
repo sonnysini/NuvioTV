@@ -1397,13 +1397,16 @@ fun PlayerScreen(
         // Buffering indicator — isolated in its own composable scope so that
         // isBuffering state changes only recompose this small subtree instead
         // of the entire PlayerScreen.
-        PlayerBufferingIndicator(
-            isBuffering = uiState.isBuffering && !postPlayRecommendationState.isVisible,
-            showLoadingOverlay = uiState.showLoadingOverlay,
-            isTorrentStream = uiState.isTorrentStream,
-            torrentBufferingMessage = uiState.torrentBufferingMessage,
-            torrentBufferingProgress = uiState.torrentBufferingProgress,
-            modifier = playerControlsDim
+        // Fork: the title's logo instead of the spinner, continuing the loading screen's logo.
+        ForkBufferingTitle(
+            buffering = uiState.isBuffering && uiState.error == null && !postPlayRecommendationState.isVisible,
+            loadingScreenShown = (uiState.showLoadingOverlay || uiState.showEpisodeAutoPlayLoadingOverlay) &&
+                uiState.error == null && !postPlayRecommendationState.isVisible,
+            logoUrl = uiState.logo,
+            title = uiState.title,
+            torrentMessage = uiState.torrentBufferingMessage.takeIf { uiState.isTorrentStream },
+            torrentProgress = uiState.torrentBufferingProgress,
+            controlsBrightness = uiState.playerControlsBrightness
         )
 
         // Error state

@@ -77,16 +77,8 @@ fun LoadingOverlay(
             animationSpec = tween(durationMillis = 700, delayMillis = 400, easing = LinearEasing),
             label = "loadingLogoAlpha"
         )
-        val infiniteTransition = rememberInfiniteTransition(label = "loadingLogoPulse")
-        val logoScale by infiniteTransition.animateFloat(
-            initialValue = 1f,
-            targetValue = 1.04f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 2000, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "loadingLogoScale"
-        )
+        // Fork: same 1 -> 1.04 pulse on a shared clock, so the buffering title takes over in step.
+        val logoScale by rememberForkLoadingPulse()
         val backdropRequest = remember(context, backdropUrl) {
             backdropUrl?.takeIf { it.isNotBlank() }?.let { url ->
                 ImageRequest.Builder(context)
