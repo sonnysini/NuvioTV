@@ -155,10 +155,21 @@ sealed interface SourcePrefetchState {
  */
 internal object ForkPrefetchMemory {
     private val ready = mutableStateMapOf<String, SourcePrefetchState.Ready>()
+    private val links = java.util.concurrent.ConcurrentHashMap<String, String>()
     fun key(type: String, videoId: String) = "${type.lowercase()}|$videoId"
     fun get(key: String): SourcePrefetchState.Ready? = ready[key]
-    fun put(key: String, value: SourcePrefetchState.Ready) { ready[key] = value }
-    fun remove(key: String) { ready.remove(key) }
+    fun put(key: String, value: SourcePrefetchState.Ready, url: String? = null) {
+        ready[key] = value
+        if (url.isNullOrBlank()) links.remove(key) else links[key] = url
+    }
+    fun remove(key: String) {
+        ready.remove(key)
+        links.remove(key)
+    }
+
+    /** The bolt may show at once only while the link still has its prefetched data in memory. */
+    fun stillPrepared(key: String): Boolean =
+        com.nuvio.tv.ui.screens.player.ForkLinkPrewarm.isPrepared(links[key])
 }
 
 private data class PrefetchTarget(
@@ -192,7 +203,7 @@ class SourcePrefetchViewModel @Inject constructor(
                 val t = target ?: return
                 val key = ForkPrefetchMemory.key(t.type, t.videoId)
                 when (v) {
-                    is SourcePrefetchState.Ready -> ForkPrefetchMemory.put(key, v)
+                    is SourcePrefetchState.Ready -> ForkPrefetchMemory.put(key, v, pickedUrl)
                     SourcePrefetchState.NotFound -> ForkPrefetchMemory.remove(key)
                     else -> Unit
                 }
@@ -588,8 +599,10 @@ fun SourcePrefetchInfo(
     }
     val state by viewModel.state.collectAsStateWithLifecycle()
     if (!enabled) return
-    // Fork: a link already prepared in this session shows the bolt straight away.
-    val remembered = ForkPrefetchMemory.get(ForkPrefetchMemory.key(type, videoId))
+    // Fork: a link already prepared in this session shows the bolt straight away, but only while
+    // its prefetched data is still in memory (other titles may have taken its place).
+    val rememberedKey = ForkPrefetchMemory.key(type, videoId)
+    val remembered = ForkPrefetchMemory.get(rememberedKey)?.takeIf { ForkPrefetchMemory.stillPrepared(rememberedKey) }
     when (state) {
         is SourcePrefetchState.Ready -> PrefetchButton(ready = true, modifier = modifier, onClick = onClick, onFocused = onFocused)
         is SourcePrefetchState.Searching, SourcePrefetchState.Hidden ->
