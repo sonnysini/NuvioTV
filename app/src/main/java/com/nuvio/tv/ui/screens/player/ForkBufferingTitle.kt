@@ -1,6 +1,8 @@
 package com.nuvio.tv.ui.screens.player
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -16,11 +18,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -39,39 +41,81 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.nuvio.tv.ui.components.LoadingIndicator
 import com.nuvio.tv.ui.theme.NuvioTheme
-import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.cos
 
-/** Same pulse as the loading screen's logo: 1 -> 1.04 in 2 s and back, linear. */
-private const val PULSE_HALF_PERIOD_MS = 2_000L
-private const val PULSE_AMPLITUDE = 0.04f
+/** The logo's breath: 1 -> 1.04 -> 1 in 4 s as a sine, so it slows down at both ends; at rest at 0. */
+private const val BREATH_PERIOD_MS = 4_000L
+private const val BREATH_AMPLITUDE = 0.04f
+
+/** Loading screen logo: fades in 0.4 s after the screen appears, in 0.7 s (upstream's intended timing). */
+private const val LOADING_LOGO_DELAY_MS = 400L
+private const val LOADING_LOGO_FADE_MS = 700L
 
 /** A rebuffer shorter than this (a quick seek) shows nothing, the title does not flash. */
 private const val REBUFFER_SHOW_DELAY_MS = 300L
-private const val FADE_IN_MS = 250
-private const val FADE_OUT_MS = 200
+private const val REBUFFER_FADE_MS = 320L
 
-/** The pulse at [nowMs] on a clock shared by every logo: two logos on screen together pulse as one. */
-internal fun forkLoadingPulseScale(nowMs: Long): Float {
-    val t = Math.floorMod(nowMs, PULSE_HALF_PERIOD_MS * 2).toFloat() / PULSE_HALF_PERIOD_MS
-    val wave = if (t <= 1f) t else 2f - t
-    return 1f + PULSE_AMPLITUDE * wave
+/** Loading screen backdrop and buffering title go away in this, slowing down at the end. */
+internal const val FORK_LOGO_EXIT_MS = 400
+private const val COME_BACK_MS = 250
+
+/** Breath scale [elapsedMs] after the breath started: 1 at rest, 1.04 at the top (2 s). */
+internal fun forkLoadingPulseScale(elapsedMs: Long): Float {
+    if (elapsedMs <= 0L) return 1f
+    val phase = (elapsedMs % BREATH_PERIOD_MS).toFloat() / BREATH_PERIOD_MS
+    return 1f + BREATH_AMPLITUDE * (1f - cos(2.0 * PI * phase).toFloat()) / 2f
+}
+
+private fun logoFade(elapsedMs: Long, delayMs: Long, fadeMs: Long): Float =
+    FastOutSlowInEasing.transform(((elapsedMs - delayMs).toFloat() / fadeMs).coerceIn(0f, 1f))
+
+/** Frame time the loading screen's logo started: a buffering title taking over goes on from there. */
+private object ForkLoadingLogo {
+    @Volatile var startNanos: Long = 0L
+}
+
+/** Alpha and scale of a loading logo, from the frame clock. */
+internal class ForkLogoMotion {
+    val alpha = mutableFloatStateOf(0f)
+    val scale = mutableFloatStateOf(1f)
 }
 
 /**
- * Fork: the loading logo's pulse on the frame clock ([forkLoadingPulseScale]), only while [running].
- * The loading screen and [ForkBufferingTitle] both use it, so when one hands over to the other the
- * logo does not jump.
+ * Fork: fade-in and breath of a loading logo, computed from the frame clock while [running].
+ * [loadingScreen] = the loading screen's logo: its start time is shared. A buffering title that
+ * [continueLoadingScreen] goes on from that start, so alpha and scale match frame by frame and the
+ * handover cannot be seen. Any other start begins from rest (alpha 0, scale 1) after the rebuffer delay.
  */
 @Composable
-internal fun rememberForkLoadingPulse(running: Boolean = true): State<Float> {
-    val scale = remember { mutableFloatStateOf(1f) }
+internal fun rememberForkLogoMotion(
+    running: Boolean,
+    loadingScreen: Boolean,
+    continueLoadingScreen: Boolean = false
+): ForkLogoMotion {
+    val motion = remember { ForkLogoMotion() }
+    val continueNow by rememberUpdatedState(continueLoadingScreen)
     LaunchedEffect(running) {
-        if (!running) return@LaunchedEffect
+        if (!running) {
+            motion.alpha.floatValue = 0f
+            motion.scale.floatValue = 1f
+            return@LaunchedEffect
+        }
+        var now = withFrameNanos { it }
+        val following = !loadingScreen && continueNow && ForkLoadingLogo.startNanos != 0L
+        val origin = if (following) ForkLoadingLogo.startNanos else now
+        if (loadingScreen) ForkLoadingLogo.startNanos = origin
+        val asLoadingScreen = loadingScreen || following
+        val delayMs = if (asLoadingScreen) LOADING_LOGO_DELAY_MS else REBUFFER_SHOW_DELAY_MS
+        val fadeMs = if (asLoadingScreen) LOADING_LOGO_FADE_MS else REBUFFER_FADE_MS
         while (true) {
-            withFrameNanos { frameNanos -> scale.floatValue = forkLoadingPulseScale(frameNanos / 1_000_000L) }
+            val elapsed = (now - origin) / 1_000_000L
+            motion.alpha.floatValue = logoFade(elapsed, delayMs, fadeMs)
+            motion.scale.floatValue = forkLoadingPulseScale(elapsed - delayMs)
+            now = withFrameNanos { it }
         }
     }
-    return scale
+    return motion
 }
 
 private class ForkLoadingHandover {
@@ -83,10 +127,10 @@ private class ForkLoadingHandover {
 
 /**
  * Fork: while the player waits for data (start without the loading screen, a rebuffer, a seek, a
- * source switch) the title's logo, or the title, takes the spinner's place: same spot, size and pulse
- * as the loading screen's logo. When the loading screen goes away and the player is still buffering,
- * only its backdrop fades out: the logo underneath is already there, at full alpha and in step with
- * the pulse, so nothing jumps. No logo and no title = the upstream spinner.
+ * source switch) the title's logo, or the title, takes the spinner's place: same spot, size, fade and
+ * breath as the loading screen's logo. When the loading screen goes away and the player is still
+ * buffering, only its backdrop fades out: the logo underneath goes on from the same start time, so
+ * nothing jumps. No logo and no title = the upstream spinner.
  * A rebuffer during playback is dimmed by [controlsBrightness] like the player controls (HDR video);
  * the title that took over from the loading screen keeps that screen's brightness until it fades out.
  * Torrent rebuffers keep their download line under the logo.
@@ -112,25 +156,37 @@ internal fun ForkBufferingTitle(
     val fromLoadingScreen = active && handover.fromLoadingScreen
     handover.fromLoadingScreen = loadingScreenShown || (handover.fromLoadingScreen && buffering)
 
-    val alpha = remember { Animatable(0f) }
-    LaunchedEffect(active, fromLoadingScreen) {
-        when {
-            active && fromLoadingScreen -> alpha.snapTo(1f)
-            active -> {
-                delay(REBUFFER_SHOW_DELAY_MS)
-                alpha.animateTo(1f, tween(FADE_IN_MS))
+    // On screen = buffering, or still fading out after it.
+    var shown by remember { mutableStateOf(false) }
+    var exiting by remember { mutableStateOf(false) }
+    val exitAlpha = remember { Animatable(0f) }
+    val visible = active || shown
+    val motion = rememberForkLogoMotion(
+        running = visible,
+        loadingScreen = false,
+        continueLoadingScreen = fromLoadingScreen
+    )
+    LaunchedEffect(active) {
+        if (active) {
+            shown = true
+            if (exiting) {
+                // Still fading out: back up from where it is. Faded out: a fresh start from rest.
+                if (exitAlpha.value > 0f) exitAlpha.animateTo(1f, tween(COME_BACK_MS))
+                exiting = false
             }
-            else -> alpha.animateTo(0f, tween(FADE_OUT_MS))
+        } else if (shown) {
+            val from = if (exiting) exitAlpha.value else motion.alpha.floatValue
+            exitAlpha.snapTo(from)
+            exiting = true
+            if (from > 0f) exitAlpha.animateTo(0f, tween(FORK_LOGO_EXIT_MS, easing = LinearOutSlowInEasing))
+            // exiting stays on at alpha 0 until the next start: the motion's last frame is never drawn.
+            shown = false
         }
     }
-    // The handover frame is drawn at full alpha already, not one frame later.
-    val shownAlpha = if (fromLoadingScreen) 1f else alpha.value
-    val visible = active || shownAlpha > 0f
-    if (fromLoadingScreen) handover.asLoadingScreen = true else if (shownAlpha == 0f) handover.asLoadingScreen = false
+    if (fromLoadingScreen) handover.asLoadingScreen = true else if (!visible) handover.asLoadingScreen = false
     val brightness = if (handover.asLoadingScreen) 1f else controlsBrightness
     // Nothing to draw and no logo to keep loaded: no work during playback.
     if (!visible && !showLogo) return
-    val pulse by rememberForkLoadingPulse(running = visible)
 
     val logoRequest = remember(context, logoUrl) {
         logoUrl?.takeIf { it.isNotBlank() }?.let { url ->
@@ -145,7 +201,7 @@ internal fun ForkBufferingTitle(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .graphicsLayer { this.alpha = shownAlpha }
+            .graphicsLayer { this.alpha = if (exiting) exitAlpha.value else motion.alpha.floatValue }
             .playerControlsBrightness(brightness),
         contentAlignment = Alignment.Center
     ) {
@@ -167,8 +223,8 @@ internal fun ForkBufferingTitle(
                         .width(320.dp)
                         .height(180.dp)
                         .graphicsLayer {
-                            scaleX = pulse
-                            scaleY = pulse
+                            scaleX = motion.scale.floatValue
+                            scaleY = motion.scale.floatValue
                         },
                     contentScale = ContentScale.Fit
                 )
@@ -181,8 +237,8 @@ internal fun ForkBufferingTitle(
                     modifier = Modifier
                         .padding(horizontal = NuvioTheme.spacing.xl)
                         .graphicsLayer {
-                            scaleX = pulse
-                            scaleY = pulse
+                            scaleX = motion.scale.floatValue
+                            scaleY = motion.scale.floatValue
                         }
                 )
                 visible -> Box(
