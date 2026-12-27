@@ -125,6 +125,50 @@ internal object ForkStreamIndex {
         return pos.takeIf { lastType == "mdat" }
     }
 
+    private val MP4_PADDING = setOf("free", "skip", "wide")
+
+    /**
+     * MP4 whose box walk leaves [head] on a padding box (free/skip/wide; seen 25.7 MB of "free"
+     * between ftyp and mdat): file position of the box after it, to read with a small range
+     * request. Null when [head] already tells where the index is, or it is not that case.
+     */
+    fun mp4BoxPastHead(head: ByteArray): Long? {
+        if (head.size < 8 || String(head, 4, 4, Charsets.ISO_8859_1) != "ftyp") return null
+        var pos = 0L
+        var lastType = ""
+        while (pos + 8 <= head.size) {
+            val p = pos.toInt()
+            val type = String(head, p + 4, 4, Charsets.ISO_8859_1)
+            if (type == "moov") return null
+            var size = readUInt(head, p, 4)
+            if (size == 1L) {
+                if (p + 16 > head.size) return null
+                size = readUInt(head, p + 8, 8)
+            }
+            if (size < 8) return null
+            lastType = type
+            pos += size
+        }
+        return pos.takeIf { lastType in MP4_PADDING }
+    }
+
+    /** True for the MP4 padding boxes [mp4BoxPastHead] steps over. */
+    fun isMp4Padding(type: String): Boolean = type in MP4_PADDING
+
+    /** Type and size of the MP4 box whose header is [header] (8 or 16 bytes), null when it is not one. */
+    fun mp4Box(header: ByteArray): Pair<String, Long>? {
+        if (header.size < 8) return null
+        val type = String(header, 4, 4, Charsets.ISO_8859_1)
+        if (!type.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == ' ' }) return null
+        var size = readUInt(header, 0, 4)
+        if (size == 1L) {
+            if (header.size < 16) return null
+            size = readUInt(header, 8, 8)
+        }
+        if (size < 8) return null
+        return type to size
+    }
+
     /** Absolute file position of the Matroska Cues element, or null when [head] does not tell it. */
     fun cuesPosition(head: ByteArray): Long? {
         var pos = 0

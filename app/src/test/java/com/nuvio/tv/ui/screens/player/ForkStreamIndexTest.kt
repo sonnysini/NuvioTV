@@ -2,6 +2,8 @@ package com.nuvio.tv.ui.screens.player
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ForkStreamIndexTest {
@@ -55,6 +57,40 @@ class ForkStreamIndexTest {
     fun findsTheMp4MoovAfterTheMediaData() {
         assertEquals(23_706_726_347L, ForkStreamIndex.indexPosition(mp4Head))
         assertEquals(18_670_166, ForkLinkPrewarm.tailSize(mp4Head, 23_725_396_513L, ForkLinkPrewarm.MAX_TAIL_BYTES))
+    }
+
+    // Real head of The Wild Robot (59.7 GB MP4): ftyp (32 bytes), then 25.7 MB of "free" before the mdat.
+    private val paddedMp4Head = bytes(
+        0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0, 0, 2, 0,
+        0x69, 0x73, 0x6f, 0x6d, 0x64, 0x62, 0x79, 0x31, 0x69, 0x73, 0x6f, 0x32, 0x6d, 0x70, 0x34, 0x31,
+        0x01, 0x88, 0x68, 0x70, 0x66, 0x72, 0x65, 0x65,
+    ) + ByteArray(1000)
+
+    @Test
+    fun stepsOverAnMp4PaddingBoxPastTheHead() {
+        assertNull(ForkStreamIndex.indexPosition(paddedMp4Head))
+        assertEquals(25_716_880L, ForkStreamIndex.mp4BoxPastHead(paddedMp4Head))
+        assertNull(ForkStreamIndex.mp4BoxPastHead(mp4Head)) // the mdat is already in the head
+    }
+
+    @Test
+    fun readsOneMp4BoxHeader() {
+        // 16 bytes read at 25 716 880: a 64-bit mdat of 59 713 836 130 bytes, the moov follows it.
+        val mdat = bytes(0, 0, 0, 1, 0x6d, 0x64, 0x61, 0x74, 0, 0, 0, 0x0d, 0xe7, 0x38, 0xd4, 0x62)
+        assertEquals("mdat" to 59_713_836_130L, ForkStreamIndex.mp4Box(mdat))
+        assertTrue(ForkStreamIndex.isMp4Padding("free"))
+        assertNull(ForkStreamIndex.mp4Box(bytes(0, 0, 0, 0, 0x6d, 0x64, 0x61, 0x74))) // size 0
+        assertNull(ForkStreamIndex.mp4Box(ByteArray(16))) // not a box
+    }
+
+    @Test
+    fun paddedMp4KeepsItsWholeMoov() {
+        val total = 59_764_578_362L
+        val moovAt = 25_716_880L + 59_713_836_130L
+        assertEquals(59_739_553_010L, moovAt)
+        assertEquals(25_025_352, ForkLinkPrewarm.tailSizeAt(moovAt, total, ForkLinkPrewarm.MAX_TAIL_BYTES))
+        assertEquals(ForkLinkPrewarm.TAIL_BYTES, ForkLinkPrewarm.tailSizeAt(null, total, ForkLinkPrewarm.MAX_TAIL_BYTES))
+        assertFalse(ForkLinkPrewarm.isPrepared(null))
     }
 
     @Test
