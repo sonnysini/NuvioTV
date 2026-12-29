@@ -51,16 +51,6 @@ private const val BREATH_AMPLITUDE = 0.04f
 // The loading screen's logo is there from its first frame (the screen's own 250 ms fade-in brings it):
 // a delayed fade left the screen without a logo for most of a quick start (Sonny, 27/12).
 
-/**
- * Fork: a loading screen that takes over from another one (stream screen -> player, 28/12) is a new
- * AsyncImage: without a placeholder its logo and backdrop were blank for ~150 ms and then popped back.
- * One memory-cache key per URL, read back as the placeholder, draws the image from the first frame.
- */
-internal fun ImageRequest.Builder.forkSameImageAcrossScreens(url: String): ImageRequest.Builder {
-    val key = "fork_loading_$url"
-    return memoryCacheKey(key).placeholderMemoryCacheKey(key)
-}
-
 /** A rebuffer shorter than this (a quick seek) shows nothing, the title does not flash. */
 private const val REBUFFER_SHOW_DELAY_MS = 300L
 private const val REBUFFER_FADE_MS = 320L
@@ -199,7 +189,7 @@ internal fun ForkBufferingTitle(
 
     val logoRequest = remember(context, logoUrl) {
         logoUrl?.takeIf { it.isNotBlank() }?.let { url ->
-            ImageRequest.Builder(context).data(url).crossfade(true).forkSameImageAcrossScreens(url).build()
+            ImageRequest.Builder(context).data(url).crossfade(true).build()
         }
     }
     // Keeps the logo readable on a bright frame without dimming the player controls.
