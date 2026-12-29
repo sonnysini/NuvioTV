@@ -129,6 +129,8 @@ class StreamScreenViewModel @Inject constructor(
     private var streamBadgePresentationJob: Job? = null
     private var streamFilterExpandJob: Job? = null
     private var streamFilterFullList: List<Stream> = emptyList()
+    // fork (sonnysini): opened from the detail page bolt -> select "⚡ Pronte" as soon as it exists
+    private var forkWantReadyChip = ForkReadySources.consumeOpenRequest()
     private var streamBadgePresentationRequestId = 0L
     private var badgedAddonNames: Set<String> = emptySet()
     private var playbackMetaVideos: List<Video>? = null
@@ -271,11 +273,7 @@ class StreamScreenViewModel @Inject constructor(
                         }
                         val updatedAllStreams = updatedAddonStreams.flattenInSearchOrder()
                         val currentFilter = state.selectedAddonFilter
-                        val fullFiltered = groupStreamsByProvider(if (currentFilter == null) {
-                            updatedAllStreams
-                        } else {
-                            updatedAllStreams.filter { it.addonGroupName == currentFilter }
-                        })
+                        val fullFiltered = groupStreamsByProvider(ForkReadySources.filter(updatedAllStreams, currentFilter))
                         streamFilterFullList = fullFiltered
                         val pageEnd = state.filteredStreams.size
                             .coerceAtLeast(STREAM_FILTER_PAGE_SIZE.coerceAtMost(fullFiltered.size))
@@ -299,6 +297,8 @@ class StreamScreenViewModel @Inject constructor(
 
     init {
         com.nuvio.tv.core.forkapi.ForkApi.attachStreams(this) // fork (sonnysini)
+        // fork (sonnysini): links get checked while the list is open -> keep the "⚡ Pronte" chip current
+        viewModelScope.launch { com.nuvio.tv.ui.screens.player.ForkLinkPrewarm.readyUrls.collect { forkRefreshReadyChip() } }
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             // Links kept by earlier versions still hold their indexer's API key: take it out.
             runCatching {
@@ -764,12 +764,14 @@ class StreamScreenViewModel @Inject constructor(
                     )
                 }
 
-                val currentFilter = _uiState.value.selectedAddonFilter?.takeIf { it in availableAddons }
-                val fullFiltered = groupStreamsByProvider(if (currentFilter == null) {
-                    allStreams
-                } else {
-                    allStreams.filter { it.addonGroupName == currentFilter }
-                })
+                // fork (sonnysini): "⚡ Pronte" chip first, preselected when the detail page bolt opened the list
+                val forkAddons = ForkReadySources.withChip(availableAddons, allStreams)
+                var currentFilter = _uiState.value.selectedAddonFilter?.takeIf { it in forkAddons }
+                if (forkWantReadyChip && currentFilter == null && ForkReadySources.CHIP in forkAddons) {
+                    currentFilter = ForkReadySources.CHIP
+                    forkWantReadyChip = false
+                }
+                val fullFiltered = groupStreamsByProvider(ForkReadySources.filter(allStreams, currentFilter))
                 streamFilterFullList = fullFiltered
                 val currentPageSize = _uiState.value.filteredStreams.size
                 val isFirstLoad = currentPageSize == 0
@@ -786,7 +788,7 @@ class StreamScreenViewModel @Inject constructor(
                         allStreams = allStreams,
                         filteredStreams = paginatedStreams,
                         selectedAddonFilter = currentFilter,
-                        availableAddons = availableAddons,
+                        availableAddons = forkAddons,
                         sourceChips = mergeSourceChipStatuses(
                             existing = _uiState.value.sourceChips,
                             succeededNames = mergedAddonStreams.map { it.addonName }
@@ -880,11 +882,7 @@ class StreamScreenViewModel @Inject constructor(
                                     addonStreams.streams
                                 }
                                 val currentFilter = state.selectedAddonFilter
-                                val fullFiltered = groupStreamsByProvider(if (currentFilter == null) {
-                                    updatedAllStreams
-                                } else {
-                                    updatedAllStreams.filter { it.addonGroupName == currentFilter }
-                                })
+                                val fullFiltered = groupStreamsByProvider(ForkReadySources.filter(updatedAllStreams, currentFilter))
                                 streamFilterFullList = fullFiltered
                                 val pageEnd = state.filteredStreams.size
                                     .coerceAtLeast(STREAM_FILTER_PAGE_SIZE.coerceAtMost(fullFiltered.size))
@@ -1413,7 +1411,7 @@ class StreamScreenViewModel @Inject constructor(
                 unplayable::played, availableFirst, unplayable::sibling)
             if (groups == state.addonStreams) return@updateUiStateIfChanged state
             val allStreams = groups.flattenInSearchOrder()
-            val fullFiltered = state.selectedAddonFilter?.let { filter -> allStreams.filter { it.addonGroupName == filter } } ?: allStreams
+            val fullFiltered = ForkReadySources.filter(allStreams, state.selectedAddonFilter)
             streamFilterFullList = fullFiltered
             val pageEnd = state.filteredStreams.size.coerceAtLeast(STREAM_FILTER_PAGE_SIZE.coerceAtMost(fullFiltered.size))
                 .coerceAtMost(fullFiltered.size)
@@ -1424,15 +1422,12 @@ class StreamScreenViewModel @Inject constructor(
 
     private fun filterByAddon(addonName: String?) {
         streamFilterExpandJob?.cancel()
+        forkWantReadyChip = false // fork: a chip picked by hand wins over the bolt's preselection
         updateUiStateIfChanged { state ->
             if (state.selectedAddonFilter == addonName) {
                 return@updateUiStateIfChanged state
             }
-            val fullFiltered = groupStreamsByProvider(if (addonName == null) {
-                state.allStreams
-            } else {
-                state.allStreams.filter { it.addonGroupName == addonName }
-            })
+            val fullFiltered = groupStreamsByProvider(ForkReadySources.filter(state.allStreams, addonName))
             streamFilterFullList = fullFiltered
             val paginatedStreams = if (fullFiltered.size > STREAM_FILTER_PAGE_SIZE) {
                 fullFiltered.subList(0, STREAM_FILTER_PAGE_SIZE)
@@ -1442,6 +1437,32 @@ class StreamScreenViewModel @Inject constructor(
             state.copy(
                 selectedAddonFilter = addonName,
                 filteredStreams = paginatedStreams
+            )
+        }
+    }
+
+    // fork (sonnysini): the ready set changed -> show/hide the "⚡ Pronte" chip, refresh its list
+    private fun forkRefreshReadyChip() {
+        updateUiStateIfChanged { state ->
+            if (state.allStreams.isEmpty()) return@updateUiStateIfChanged state
+            val addons = ForkReadySources.withChip(state.availableAddons, state.allStreams)
+            var filter = state.selectedAddonFilter?.takeIf { it != ForkReadySources.CHIP || it in addons }
+            if (forkWantReadyChip && filter == null && ForkReadySources.CHIP in addons) {
+                filter = ForkReadySources.CHIP
+                forkWantReadyChip = false
+            }
+            if (addons == state.availableAddons && filter == state.selectedAddonFilter &&
+                filter != ForkReadySources.CHIP
+            ) return@updateUiStateIfChanged state
+            val fullFiltered = groupStreamsByProvider(ForkReadySources.filter(state.allStreams, filter))
+            streamFilterFullList = fullFiltered
+            val pageEnd = state.filteredStreams.size
+                .coerceAtLeast(STREAM_FILTER_PAGE_SIZE.coerceAtMost(fullFiltered.size))
+                .coerceAtMost(fullFiltered.size)
+            state.copy(
+                availableAddons = addons,
+                selectedAddonFilter = filter,
+                filteredStreams = if (pageEnd >= fullFiltered.size) fullFiltered else fullFiltered.subList(0, pageEnd)
             )
         }
     }

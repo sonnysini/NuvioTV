@@ -2819,8 +2819,11 @@ private fun MetaDetailsContent(
                                 season = heroVideo?.season,
                                 episode = heroVideo?.episode,
                                 enabled = isPlayEnabled && !shufflePoolEmpty,
-                                // fork (sonnysini): OK on the bolt = pick the source by hand
-                                onClick = { heroPlayManualClick() },
+                                // fork (sonnysini): OK on the bolt = pick the source by hand, list opens on "⚡ Pronte"
+                                onClick = {
+                                    com.nuvio.tv.ui.screens.stream.ForkReadySources.requestOnNextOpen()
+                                    heroPlayManualClick()
+                                },
                                 onFocused = {
                                     if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
                                         coroutineScope.launch { listState.animateScrollToItem(0) }
