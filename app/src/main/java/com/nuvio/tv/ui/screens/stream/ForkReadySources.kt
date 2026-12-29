@@ -6,9 +6,9 @@ import com.nuvio.tv.ui.screens.player.ForkLinkPrewarm
 import com.nuvio.tv.ui.screens.player.PlayerMediaSourceFactory
 
 /**
- * Fork (sonnysini): "⚡ Pronte" filter chip on the source list, shown like one more addon. It keeps
- * the sources whose link is already checked alive (the same ones with the "Pronta" pill), so picking
- * one starts at once. The detail page bolt opens the list with this chip already selected.
+ * Fork (sonnysini): the detail page bolt opens the source list with only the sources whose link is
+ * already checked alive (the same ones with the "Pronta" pill), so picking one starts at once. That
+ * list shows a "Fonti pronte" title instead of the addon chips; the normal list is unchanged.
  */
 internal object ForkReadySources {
     const val CHIP = "⚡ Pronte"
@@ -44,12 +44,5 @@ internal object ForkReadySources {
             streams.filter { isReady(it, ready) }
         }
         else -> streams.filter { it.addonGroupName == filter }
-    }
-
-    /** [addons] with the chip first when at least one of [streams] is ready. */
-    fun withChip(addons: List<String>, streams: List<Stream>): List<String> {
-        val plain = addons.filter { it != CHIP }
-        val ready = ForkLinkPrewarm.readyUrls.value
-        return if (streams.any { isReady(it, ready) }) listOf(CHIP) + plain else plain
     }
 }

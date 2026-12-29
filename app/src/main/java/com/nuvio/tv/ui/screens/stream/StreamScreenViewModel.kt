@@ -129,8 +129,8 @@ class StreamScreenViewModel @Inject constructor(
     private var streamBadgePresentationJob: Job? = null
     private var streamFilterExpandJob: Job? = null
     private var streamFilterFullList: List<Stream> = emptyList()
-    // fork (sonnysini): opened from the detail page bolt -> select "⚡ Pronte" as soon as it exists
-    private var forkWantReadyChip = ForkReadySources.consumeOpenRequest()
+    // fork (sonnysini): opened from the detail page bolt -> only the sources already checked alive
+    private val forkReadyOnly = ForkReadySources.consumeOpenRequest()
     private var streamBadgePresentationRequestId = 0L
     private var badgedAddonNames: Set<String> = emptySet()
     private var playbackMetaVideos: List<Video>? = null
@@ -297,8 +297,11 @@ class StreamScreenViewModel @Inject constructor(
 
     init {
         com.nuvio.tv.core.forkapi.ForkApi.attachStreams(this) // fork (sonnysini)
-        // fork (sonnysini): links get checked while the list is open -> keep the "⚡ Pronte" chip current
-        viewModelScope.launch { com.nuvio.tv.ui.screens.player.ForkLinkPrewarm.readyUrls.collect { forkRefreshReadyChip() } }
+        // fork (sonnysini): bolt list = ready sources only, kept current while links get checked
+        if (forkReadyOnly) {
+            _uiState.update { it.copy(forkReadyOnly = true, selectedAddonFilter = ForkReadySources.CHIP) }
+            viewModelScope.launch { com.nuvio.tv.ui.screens.player.ForkLinkPrewarm.readyUrls.collect { forkRefreshReadyList() } }
+        }
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             // Links kept by earlier versions still hold their indexer's API key: take it out.
             runCatching {
@@ -764,13 +767,9 @@ class StreamScreenViewModel @Inject constructor(
                     )
                 }
 
-                // fork (sonnysini): "⚡ Pronte" chip first, preselected when the detail page bolt opened the list
-                val forkAddons = ForkReadySources.withChip(availableAddons, allStreams)
-                var currentFilter = _uiState.value.selectedAddonFilter?.takeIf { it in forkAddons }
-                if (forkWantReadyChip && currentFilter == null && ForkReadySources.CHIP in forkAddons) {
-                    currentFilter = ForkReadySources.CHIP
-                    forkWantReadyChip = false
-                }
+                // fork (sonnysini): the bolt list keeps only the ready sources
+                val currentFilter = if (forkReadyOnly) ForkReadySources.CHIP
+                    else _uiState.value.selectedAddonFilter?.takeIf { it in availableAddons }
                 val fullFiltered = groupStreamsByProvider(ForkReadySources.filter(allStreams, currentFilter))
                 streamFilterFullList = fullFiltered
                 val currentPageSize = _uiState.value.filteredStreams.size
@@ -788,7 +787,7 @@ class StreamScreenViewModel @Inject constructor(
                         allStreams = allStreams,
                         filteredStreams = paginatedStreams,
                         selectedAddonFilter = currentFilter,
-                        availableAddons = forkAddons,
+                        availableAddons = availableAddons,
                         sourceChips = mergeSourceChipStatuses(
                             existing = _uiState.value.sourceChips,
                             succeededNames = mergedAddonStreams.map { it.addonName }
@@ -1422,7 +1421,7 @@ class StreamScreenViewModel @Inject constructor(
 
     private fun filterByAddon(addonName: String?) {
         streamFilterExpandJob?.cancel()
-        forkWantReadyChip = false // fork: a chip picked by hand wins over the bolt's preselection
+        if (forkReadyOnly) return // fork: the bolt list has no addon chips
         updateUiStateIfChanged { state ->
             if (state.selectedAddonFilter == addonName) {
                 return@updateUiStateIfChanged state
@@ -1441,27 +1440,17 @@ class StreamScreenViewModel @Inject constructor(
         }
     }
 
-    // fork (sonnysini): the ready set changed -> show/hide the "⚡ Pronte" chip, refresh its list
-    private fun forkRefreshReadyChip() {
+    // fork (sonnysini): the ready set changed -> refresh the bolt list
+    private fun forkRefreshReadyList() {
         updateUiStateIfChanged { state ->
             if (state.allStreams.isEmpty()) return@updateUiStateIfChanged state
-            val addons = ForkReadySources.withChip(state.availableAddons, state.allStreams)
-            var filter = state.selectedAddonFilter?.takeIf { it != ForkReadySources.CHIP || it in addons }
-            if (forkWantReadyChip && filter == null && ForkReadySources.CHIP in addons) {
-                filter = ForkReadySources.CHIP
-                forkWantReadyChip = false
-            }
-            if (addons == state.availableAddons && filter == state.selectedAddonFilter &&
-                filter != ForkReadySources.CHIP
-            ) return@updateUiStateIfChanged state
-            val fullFiltered = groupStreamsByProvider(ForkReadySources.filter(state.allStreams, filter))
+            val fullFiltered = groupStreamsByProvider(ForkReadySources.filter(state.allStreams, ForkReadySources.CHIP))
             streamFilterFullList = fullFiltered
             val pageEnd = state.filteredStreams.size
                 .coerceAtLeast(STREAM_FILTER_PAGE_SIZE.coerceAtMost(fullFiltered.size))
                 .coerceAtMost(fullFiltered.size)
             state.copy(
-                availableAddons = addons,
-                selectedAddonFilter = filter,
+                selectedAddonFilter = ForkReadySources.CHIP,
                 filteredStreams = if (pageEnd >= fullFiltered.size) fullFiltered else fullFiltered.subList(0, pageEnd)
             )
         }
