@@ -29,6 +29,7 @@ data class StreamScreenUiState(
     val year: String? = null,
     val addonStreams: List<AddonStreams> = emptyList(),
     val allStreams: List<Stream> = emptyList(),
+    val forkReadyOnly: Boolean = false, // fork (sonnysini): bolt list, ready sources only
     val selectedAddonFilter: String? = null, // null means "All"
     val filteredStreams: List<Stream> = emptyList(),
     val availableAddons: List<String> = emptyList(),

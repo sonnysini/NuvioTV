@@ -2847,6 +2847,8 @@ private fun MetaDetailsContent(
                                 if (nextToWatch?.isResume == true) {
                                     showHeroPlayOptionsDialog = true
                                 } else {
+                                    // OK is still down: its repeats and release must not start the first source
+                                    com.nuvio.tv.ui.components.ForkSelectKeyHold.arm()
                                     heroPlayManualClick()
                                 }
                             }

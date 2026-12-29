@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -505,6 +506,7 @@ fun StreamScreen(
                     availableAddons = uiState.availableAddons,
                     sourceChips = uiState.sourceChips,
                     selectedAddonFilter = uiState.selectedAddonFilter,
+                    forkReadyOnly = uiState.forkReadyOnly,
                     showFileSizeBadges = streamBadgeSettings.showFileSizeBadges,
                     showAddonLogo = streamBadgeSettings.showAddonLogo,
                     badgePlacement = streamBadgeSettings.badgePlacement,
@@ -816,6 +818,7 @@ private fun RightStreamSection(
     availableAddons: List<String>,
     sourceChips: List<SourceChipItem>,
     selectedAddonFilter: String?,
+    forkReadyOnly: Boolean = false,
     showFileSizeBadges: Boolean,
     showAddonLogo: Boolean,
     badgePlacement: StreamBadgePlacement,
@@ -978,8 +981,9 @@ private fun RightStreamSection(
                     }
                 }
 
-                // Addon filter chips
-                Box(modifier = Modifier.height(NuvioTheme.spacing.huge)) {
+                // Addon filter chips (fork: the bolt list shows a title instead)
+                if (forkReadyOnly) ForkReadySourcesTitle()
+                else Box(modifier = Modifier.height(NuvioTheme.spacing.huge)) {
                     androidx.compose.animation.AnimatedVisibility(
                         visible = sourceChips.isNotEmpty() || (!isLoading && availableAddons.isNotEmpty()),
                         enter = fadeIn(animationSpec = tween(300)),
@@ -1042,7 +1046,7 @@ private fun RightStreamSection(
                                 badgePlacement = badgePlacement,
                                 hasBadgeRules = hasBadgeRules,
                                 onAddonFilterSelected = { onAddonFilterSelectedGuarded(it) },
-                                orderedAddonNames = orderedAddonNames,
+                                orderedAddonNames = if (forkReadyOnly) emptyList() else orderedAddonNames,
                                 onRequestChipFocus = { requestChipFocus(it) },
                                 onUserNavigatedFromFirstResult = {
                                     userMovedFromFirstResult = true
@@ -1706,3 +1710,33 @@ internal fun PlayerChoiceDialog(
         }
     }
 }
+
+/** Fork (sonnysini): heading of the bolt list, in place of the addon chips. */
+@Composable
+private fun ForkReadySourcesTitle() {
+    Row(
+        modifier = Modifier
+            .height(NuvioTheme.spacing.huge)
+            .padding(horizontal = NuvioTheme.spacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)
+    ) {
+        androidx.tv.material3.Icon(
+            imageVector = androidx.compose.material.icons.Icons.Default.Bolt,
+            contentDescription = null,
+            tint = NuvioTheme.colors.TextPrimary,
+            modifier = Modifier.size(24.dp)
+        )
+        Text(
+            text = "Fonti pronte",
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = NuvioTheme.colors.TextPrimary
+        )
+        Text(
+            text = "· play istantaneo",
+            style = MaterialTheme.typography.titleMedium,
+            color = NuvioTheme.colors.TextSecondary
+        )
+    }
+}
+
