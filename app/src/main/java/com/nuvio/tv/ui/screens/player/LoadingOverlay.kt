@@ -84,7 +84,6 @@ fun LoadingOverlay(
                 ImageRequest.Builder(context)
                     .data(url)
                     .crossfade(true)
-                    .forkSameImageAcrossScreens(url) // fork
                     .build()
             }
         }
@@ -93,7 +92,6 @@ fun LoadingOverlay(
                 ImageRequest.Builder(context)
                     .data(url)
                     .crossfade(true)
-                    .forkSameImageAcrossScreens(url) // fork
                     .build()
             }
         }
