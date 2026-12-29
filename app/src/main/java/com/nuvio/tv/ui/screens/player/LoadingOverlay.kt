@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import androidx.compose.ui.platform.LocalContext
@@ -113,9 +114,8 @@ fun LoadingOverlay(
                 .background(Color.Black)
         ) {
             if (backdropRequest != null) {
-                ForkLoadingImage( // fork: drawn from the first frame
+                AsyncImage(
                     model = backdropRequest,
-                    url = backdropUrl,
                     contentDescription = stringResource(R.string.cd_loading_backdrop),
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
@@ -158,9 +158,8 @@ fun LoadingOverlay(
                             // Base layer: semi-transparent logo (always visible).
                             // When the fill effect is active we hold a steady low
                             // alpha; otherwise fall back to the original fade+pulse.
-                            ForkLoadingImage( // fork: drawn from the first frame
+                            AsyncImage(
                                 model = logoRequest,
-                                url = logoUrl,
                                 contentDescription = stringResource(R.string.cd_loading_logo),
                                 onError = { logoLoadFailed = true },
                                 modifier = Modifier
@@ -178,9 +177,8 @@ fun LoadingOverlay(
                             // to right by progress, giving the illusion that the
                             // base logo is filling up as buffering proceeds.
                             if (isLogoFillActive) {
-                                ForkLoadingImage( // fork
+                                AsyncImage(
                                     model = logoRequest,
-                                    url = logoUrl,
                                     contentDescription = null,
                                     modifier = Modifier
                                         .fillMaxSize()
