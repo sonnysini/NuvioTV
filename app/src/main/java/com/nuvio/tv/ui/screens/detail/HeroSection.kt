@@ -359,6 +359,9 @@ fun HeroContentSection(
                             )
                         }
 
+                        // fork (sonnysini): the bolt sits right before the trailer button
+                        forkHeroActionsEnd()
+
                         if (trailerAvailable) {
                             ActionIconButtonPainter(
                                 painter = trailerPainter,
@@ -379,8 +382,6 @@ fun HeroContentSection(
                                 onFocused = onHeroActionFocused
                             )
                         }
-
-                        forkHeroActionsEnd()
                     }
                     forkBelowActions()
 

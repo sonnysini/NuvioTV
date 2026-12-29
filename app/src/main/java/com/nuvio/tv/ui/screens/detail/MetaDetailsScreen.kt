@@ -2838,7 +2838,12 @@ private fun MetaDetailsContent(
                         onPlayClick = { if (shufflePoolEmpty) showRandomEpisodeOverlay = true else heroPlayClick() },
                         isPlayEnabled = shufflePoolEmpty || isPlayEnabled,
                         onPlayLongPress = if (!shufflePoolEmpty && isPlayEnabled && (showManualPlayOption || nextToWatch?.isResume == true)) {
-                            { showHeroPlayOptionsDialog = true }
+                            // fork (sonnysini): on "Play" (nothing to resume) a long press goes straight to the
+                            // manual source list; the menu stays only for "Resume" (manual / start over).
+                            {
+                                if (nextToWatch?.isResume == true) showHeroPlayOptionsDialog = true
+                                else heroPlayManualClick()
+                            }
                         } else {
                             null
                         },
