@@ -244,7 +244,8 @@ fun TrailerPlayer(
                 if (LetterboxDetector.isSampleWindowOver(player.currentPosition, player.duration)) break
                 if (!player.isPlaying) continue
                 if (idleController?.isIdleFor(LETTERBOX_SAMPLE_IDLE_MS) == false) continue
-                val textureView = playerViewRef.value?.videoSurfaceView as? TextureView ?: continue
+                // fork: no TextureView (SurfaceView on Fire TV) -> nothing to sample, stop looking
+                val textureView = playerViewRef.value?.videoSurfaceView as? TextureView ?: break
                 val bar = sampler.sample(textureView) ?: continue
                 letterboxZoom = tracker.onSample(bar) ?: continue
                 resolvedPool?.onLetterboxZoomChanged(ownerToken, letterboxZoom)
@@ -358,7 +359,10 @@ fun TrailerPlayer(
         ) {
             AndroidView(
                 factory = { ctx ->
-                    (LayoutInflater.from(ctx).inflate(R.layout.trailer_player_view, null) as PlayerView).apply {
+                    // fork (sonnysini): on Fire TV a TextureView trailer comes out with red and blue swapped
+                    // once the TV reports HDR; a SurfaceView (like the full-screen player) shows true colours.
+                    val layout = if (ForkTrailerSurface.useSurfaceView) R.layout.trailer_player_view_surface else R.layout.trailer_player_view
+                    (LayoutInflater.from(ctx).inflate(layout, null) as PlayerView).apply {
                         playerViewRef.value = this
                         player = trailerPlayer
                         isFocusable = false
@@ -456,3 +460,10 @@ private fun Rect.coversView(viewWidth: Int, viewHeight: Int): Boolean {
 
 private const val FULL_SCREEN_SOURCE_COVERAGE = 0.95f
 private const val LETTERBOX_SAMPLE_IDLE_MS = 700L
+
+/** Fork (sonnysini): trailers through a SurfaceView on Amazon Fire TV (TextureView swaps red/blue there). */
+internal object ForkTrailerSurface {
+    val useSurfaceView: Boolean by lazy {
+        android.os.Build.MANUFACTURER.equals("Amazon", ignoreCase = true)
+    }
+}
