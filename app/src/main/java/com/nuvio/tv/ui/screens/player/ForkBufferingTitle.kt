@@ -36,7 +36,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.painter.Painter
+import coil3.BitmapImage
 import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
+import coil3.imageLoader
+import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.nuvio.tv.ui.components.LoadingIndicator
@@ -57,8 +65,55 @@ private const val BREATH_AMPLITUDE = 0.04f
  * One memory-cache key per URL, read back as the placeholder, draws the image from the first frame.
  */
 internal fun ImageRequest.Builder.forkSameImageAcrossScreens(url: String): ImageRequest.Builder {
-    val key = "fork_loading_$url"
+    val key = forkLoadingCacheKey(url)
     return memoryCacheKey(key).placeholderMemoryCacheKey(key)
+}
+
+private fun forkLoadingCacheKey(url: String) = "fork_loading_$url"
+
+/**
+ * Fork (29/12): the placeholder alone was not enough. AsyncImage draws nothing until its size is resolved
+ * after the first layout, and the player's first frames come with a ~200 ms main-thread stall (player
+ * setup + GC), so the logo was still blank for ~150 ms. An image the previous loading screen already drew
+ * is read from the memory cache during composition and drawn as is, from the very first frame.
+ */
+@Composable
+internal fun ForkLoadingImage(
+    model: ImageRequest?,
+    url: String?,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Fit,
+    alignment: Alignment = Alignment.Center,
+    onError: ((AsyncImagePainter.State.Error) -> Unit)? = null
+) {
+    val context = LocalContext.current
+    val cached: Painter? = remember(context, url) {
+        url?.takeIf { it.isNotBlank() }?.let { u ->
+            runCatching {
+                (context.imageLoader.memoryCache?.get(MemoryCache.Key(forkLoadingCacheKey(u)))?.image as? BitmapImage)
+                    ?.bitmap?.asImageBitmap()?.let { BitmapPainter(it) }
+            }.getOrNull()
+        }
+    }
+    if (cached != null) {
+        Image(
+            painter = cached,
+            contentDescription = contentDescription,
+            modifier = modifier,
+            alignment = alignment,
+            contentScale = contentScale
+        )
+    } else {
+        AsyncImage(
+            model = model,
+            contentDescription = contentDescription,
+            modifier = modifier,
+            alignment = alignment,
+            contentScale = contentScale,
+            onError = onError
+        )
+    }
 }
 
 /** A rebuffer shorter than this (a quick seek) shows nothing, the title does not flash. */
@@ -227,8 +282,9 @@ internal fun ForkBufferingTitle(
         // Same layout as LoadingOverlay: a centered 320x180 dp logo box.
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             when {
-                showLogo -> AsyncImage(
+                showLogo -> ForkLoadingImage(
                     model = logoRequest,
+                    url = logoUrl,
                     contentDescription = null,
                     onError = { logoFailed = true },
                     modifier = Modifier
