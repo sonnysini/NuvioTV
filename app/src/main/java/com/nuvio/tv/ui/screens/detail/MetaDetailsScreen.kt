@@ -2844,8 +2844,11 @@ private fun MetaDetailsContent(
                             // fork (sonnysini): on "Play" (nothing to resume) a long press goes straight to the
                             // manual source list; the menu stays only for "Resume" (manual / start over).
                             {
-                                if (nextToWatch?.isResume == true) showHeroPlayOptionsDialog = true
-                                else heroPlayManualClick()
+                                if (nextToWatch?.isResume == true) {
+                                    showHeroPlayOptionsDialog = true
+                                } else {
+                                    heroPlayManualClick()
+                                }
                             }
                         } else {
                             null
