@@ -75,8 +75,8 @@ private object ForkLoadingLogo {
 }
 
 /** Alpha and scale of a loading logo, from the frame clock. */
-internal class ForkLogoMotion {
-    val alpha = mutableFloatStateOf(0f)
+internal class ForkLogoMotion(initialAlpha: Float) {
+    val alpha = mutableFloatStateOf(initialAlpha)
     val scale = mutableFloatStateOf(1f)
 }
 
@@ -93,7 +93,10 @@ internal fun rememberForkLogoMotion(
     loadingScreen: Boolean,
     continueLoadingScreen: Boolean = false
 ): ForkLogoMotion {
-    val motion = remember { ForkLogoMotion() }
+    // The loading screen's logo is drawn at full alpha from its very first frame, as upstream's
+    // animateFloatAsState(1f): the frame loop below only sets it from the second frame, and the player's
+    // ~200 ms start-up stall kept that first, logo-less frame on screen (the logo blink, 29/12).
+    val motion = remember { ForkLogoMotion(initialAlpha = if (loadingScreen) 1f else 0f) }
     val continueNow by rememberUpdatedState(continueLoadingScreen)
     LaunchedEffect(running) {
         if (!running) {
