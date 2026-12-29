@@ -75,7 +75,7 @@ private fun forkLoadingCacheKey(url: String) = "fork_loading_$url"
  * Fork (29/12): the placeholder alone was not enough. AsyncImage draws nothing until its size is resolved
  * after the first layout, and the player's first frames come with a ~200 ms main-thread stall (player
  * setup + GC), so the logo was still blank for ~150 ms. An image the previous loading screen already drew
- * is read from the memory cache during composition and drawn as is, from the very first frame.
+ * (or by the detail screen) is read from the memory cache during composition and drawn as is, from the very first frame.
  */
 @Composable
 internal fun ForkLoadingImage(
@@ -91,8 +91,15 @@ internal fun ForkLoadingImage(
     val cached: Painter? = remember(context, url) {
         url?.takeIf { it.isNotBlank() }?.let { u ->
             runCatching {
-                (context.imageLoader.memoryCache?.get(MemoryCache.Key(forkLoadingCacheKey(u)))?.image as? BitmapImage)
-                    ?.bitmap?.asImageBitmap()?.let { BitmapPainter(it) }
+                val cache = context.imageLoader.memoryCache ?: return@runCatching null
+                // Same loading screen first; else the copy the detail screen (or a card) already decoded, so a
+                // first start that skips the stream screen's loading screen does not wait for the network (29/12).
+                val value = cache[MemoryCache.Key(forkLoadingCacheKey(u))]
+                    ?: cache.keys
+                        .filter { it.key == u || it.key.startsWith(u + "_") }
+                        .mapNotNull { cache[it] }
+                        .maxByOrNull { it.image.width.toLong() * it.image.height }
+                (value?.image as? BitmapImage)?.bitmap?.asImageBitmap()?.let { BitmapPainter(it) }
             }.getOrNull()
         }
     }
