@@ -297,6 +297,7 @@ class StreamScreenViewModel @Inject constructor(
 
     init {
         com.nuvio.tv.core.forkapi.ForkApi.attachStreams(this) // fork (sonnysini)
+        ForkStreamLog.mark("VM init vm=${System.identityHashCode(this)}") // fork (sonnysini): log only
         // fork (sonnysini): bolt list = ready sources only, kept current while links get checked
         if (forkReadyOnly) {
             _uiState.update { it.copy(forkReadyOnly = true, selectedAddonFilter = ForkReadySources.CHIP) }
@@ -391,6 +392,11 @@ class StreamScreenViewModel @Inject constructor(
             StreamScreenEvent.OnRetry -> loadStreams()
             StreamScreenEvent.OnBackPress -> { /* Handle in screen */ }
             StreamScreenEvent.OnResume -> {
+                // fork (sonnysini): log only, which resume restarts the source search
+                ForkStreamLog.mark(
+                    "RESUME vm=${System.identityHashCode(this)} job=${streamLoadJob != null} " +
+                        "completed=$streamLoadCompleted reload=${!streamLoadCompleted && streamLoadJob == null}"
+                )
                 hostInForeground.value = true
                 usenetSelectionStarted = false
                 prefetchTopUsenet()
@@ -407,6 +413,7 @@ class StreamScreenViewModel @Inject constructor(
     }
 
     fun cancelStreamsLoad() {
+        ForkStreamLog.mark("CANCEL vm=${System.identityHashCode(this)} job=${streamLoadJob != null}") // fork (sonnysini): log only
         if (!usenetSelectionStarted) com.nuvio.tv.core.usenet.UsenetSidecar.peek()?.cancelPrefetch(usenetPrefetchOwner)
         streamLoadScope?.cancel()
         streamLoadScope = null
@@ -475,7 +482,7 @@ class StreamScreenViewModel @Inject constructor(
             val directFlowActive = directAutoPlayFlowEnabledForSession
             var resolvedAutoPlayTarget = false
             ForkStreamLog.start(
-                "OPEN $streamCacheKey manual=$manualSelection direct=$directFlowActive " +
+                "OPEN $streamCacheKey vm=${System.identityHashCode(this@StreamScreenViewModel)} manual=$manualSelection direct=$directFlowActive " +
                     "mode=${playerSettings.streamAutoPlayMode} reuse=${playerSettings.streamReuseLastLinkEnabled} " +
                     "handled=$autoPlayHandledForSession timeout=${playerSettings.streamAutoPlayTimeoutSeconds}s force=$forceRefresh"
             )
