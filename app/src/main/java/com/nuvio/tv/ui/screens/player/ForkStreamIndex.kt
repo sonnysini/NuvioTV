@@ -55,6 +55,24 @@ internal object ForkStreamIndex {
         return null
     }
 
+    /**
+     * Matroska whose header runs past [head] (fonts attached before the media data): file position of the element
+     * after the one that leaves [head]. Null when the first Cluster is already inside, or it is not Matroska.
+     */
+    fun mkvElementPastHead(head: ByteArray): Long? {
+        val ebml = readElement(head, 0) ?: return null
+        if (ebml.id != ID_EBML || ebml.size == null) return null
+        val segment = readElement(head, ebml.dataStart + ebml.size.toInt()) ?: return null
+        if (segment.id != ID_SEGMENT) return null
+        var pos = segment.dataStart.toLong()
+        while (pos < head.size) {
+            val child = readElement(head, pos.toInt()) ?: return null
+            if (child.id == ID_CLUSTER) return null
+            pos = child.dataStart + (child.size ?: return null)
+        }
+        return pos
+    }
+
     private fun readTracks(head: ByteArray, start: Int, end: Int): HeadTracks? {
         val audio = mutableListOf<TrackInfo>()
         val subtitles = mutableListOf<TrackInfo>()

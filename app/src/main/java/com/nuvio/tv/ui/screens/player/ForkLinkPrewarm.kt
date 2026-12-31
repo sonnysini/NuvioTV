@@ -39,10 +39,11 @@ internal object ForkLinkPrewarm {
     /** Detail page: up to this much when the file header says the index is bigger (seen 18.7 MB, an MP4 moov 25 MB). */
     internal const val MAX_TAIL_BYTES = 32 * 1024 * 1024
     /**
-     * All kept tails and heads together (Java heap, 192 MB on the Fire): the oldest title goes first, never the
-     * playing one. A film keeps ~2.4 MB (index ~1.4 MB + 1 MB head), an episode ~1.2 MB: about 20 films.
+     * All kept tails and heads together (large Java heap, 384 MB on the Fire): the oldest title goes first, never
+     * the playing one. A film keeps ~2.4 MB (index ~1.4 MB + 1 MB head), an episode ~1.2 MB, an anime episode with
+     * fonts inside up to 12 MB ([MAX_HEAD_BYTES]): four of those and still about 8 films.
      */
-    private const val MAX_KEPT_BYTES = 48L * 1024 * 1024
+    private const val MAX_KEPT_BYTES = 64L * 1024 * 1024
     // First bytes read with the redirect check: enough for the EBML header + SeekHead.
     private const val HEAD_BYTES = 64 * 1024
     private const val ERROR_RETRY_MS = 1_000L
@@ -54,6 +55,13 @@ internal object ForkLinkPrewarm {
      * the first bytes after it. 1 MB more on a warm connection: the detail page is not slower.
      */
     internal const val HEAD_KEEP_BYTES = 1024 * 1024
+    /**
+     * Ceiling for a head that grows past [HEAD_KEEP_BYTES]: Matroska files with the subtitle fonts attached before
+     * the first Cluster (7 anime episodes out of 21, up to 10.8 MB; one of 27 MB stays at 1 MB).
+     */
+    internal const val MAX_HEAD_BYTES = 12 * 1024 * 1024
+    /** Read past the attachments: the small elements after them and the start of the first Cluster. */
+    private const val HEAD_MARGIN_BYTES = 256 * 1024
     /** MP4 padding boxes stepped over to find the media data (one 16-byte request each). */
     private const val MP4_BOX_HOPS = 3
 
@@ -308,6 +316,8 @@ internal object ForkLinkPrewarm {
                 val readHead = firstHead
                 if (readHead != null && totalLength != null) {
                     keepHead(url, readHead)
+                    // Last on purpose: Play pressed meanwhile finds the index and the 1 MB head already kept.
+                    growHead(client, call, finalUrl, readHead)?.let { keepHead(url, it) }
                 } else if (withHead && withTail && totalLength != null && totalLength >= MIN_TAIL_FILE_BYTES) {
                     // The first answer was shorter than asked: the head on its own request, as before.
                     val headStartedAt = SystemClock.elapsedRealtime()
@@ -369,6 +379,42 @@ internal object ForkLinkPrewarm {
                 "ms=${SystemClock.elapsedRealtime() - startedAt} first=true"
         )
         return kept?.let { HeadBuffer(totalLength, it) }
+    }
+
+    /**
+     * [head] grown up to the first Cluster when the file header is bigger than it (see [grownHeadSize]), or null
+     * when it is not or the server answers something else: the 1 MB head stays.
+     */
+    private fun growHead(client: okhttp3.OkHttpClient, call: Request, finalUrl: String, head: HeadBuffer): HeadBuffer? {
+        val size = grownHeadSize(head.bytes, head.totalLength) ?: return null
+        val startedAt = SystemClock.elapsedRealtime()
+        val from = head.size
+        val restCall = call.newBuilder().url(finalUrl).header("Range", "bytes=$from-${size - 1}").build()
+        return client.newCall(restCall).execute().use { response ->
+            val range = response.header("Content-Range")
+            val grown = if (response.code == 206 &&
+                range?.startsWith("bytes $from-${size - 1}/") == true &&
+                totalFromContentRange(range) == head.totalLength
+            ) response.body?.byteStream()?.let { rest ->
+                val bytes = head.bytes.copyOf(size)
+                java.io.DataInputStream(rest).readFully(bytes, from, size - from)
+                HeadBuffer(head.totalLength, bytes)
+            } else null
+            Log.i(
+                TAG,
+                "HEAD grown code=${response.code} kept=${grown != null} bytes=$size " +
+                    "ms=${SystemClock.elapsedRealtime() - startedAt}"
+            )
+            grown
+        }
+    }
+
+    /** Size of the head that reaches the first Cluster, or null when [head] is enough or it would pass [MAX_HEAD_BYTES]. */
+    internal fun grownHeadSize(head: ByteArray, totalLength: Long): Int? {
+        val next = ForkStreamIndex.mkvElementPastHead(head) ?: return null
+        // Close to the limit the margin shrinks, it is not worth losing the whole head for it.
+        val size = minOf(next + HEAD_MARGIN_BYTES, MAX_HEAD_BYTES.toLong())
+        return if (next < size && size < totalLength) size.toInt() else null
     }
 
     /**
@@ -477,10 +523,10 @@ internal class TailBuffer(val totalLength: Long, bytes: ByteArray) : KeptBytes(t
 }
 
 /**
- * The first bytes of a stream (the file header, [ForkLinkPrewarm.HEAD_KEEP_BYTES]), kept in memory: the
+ * The first bytes of a stream (the file header, [ForkLinkPrewarm.HEAD_KEEP_BYTES] or more), kept in memory: the
  * player reads them without a connection and goes on from the network where they end (see ForkPrewarmedDataSource).
  */
-internal class HeadBuffer(val totalLength: Long, bytes: ByteArray) : KeptBytes(0, bytes)
+internal class HeadBuffer(val totalLength: Long, val bytes: ByteArray) : KeptBytes(0, bytes)
 
 /**
  * The link led to a placeholder video (AIOStreams clip or a file too small to be the content). A FileNotFoundException, so the default

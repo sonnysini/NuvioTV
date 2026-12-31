@@ -74,6 +74,46 @@ class ForkTailBufferTest {
         assertEquals(1024 * 1024, ForkLinkPrewarm.HEAD_KEEP_BYTES)
     }
 
+    /** 1 MB Matroska head: EBML header, Segment, a small Info, then [id] with [size] bytes of data. */
+    private fun mkvHead(id: Long, size: Long): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        fun hex(s: String) = s.chunked(2).forEach { out.write(it.toInt(16)) }
+        fun size8(n: Long) = hex("01" + "%014x".format(n))
+        hex("1A45DFA3"); size8(4); hex("00000000")
+        hex("18538067"); size8(1_600_000_000)
+        hex("1549A966"); size8(4); hex("00000000")
+        hex("%08x".format(id)); size8(size)
+        return out.toByteArray().copyOf(ForkLinkPrewarm.HEAD_KEEP_BYTES)
+    }
+
+    // Bytes before the data of the last element of mkvHead: 16 + 12 + 16 + 12.
+    private val headerBytes = 56L
+
+    @Test
+    fun headGrowsToTheFirstClusterWhenFontsComeBeforeIt() {
+        val attachments = 0x1941A469L
+        val total = 1_633_646_311L
+        // Demon Slayer 3x04: 10.75 MB of fonts.
+        val fonts = 11_270_000L
+        assertEquals(headerBytes + fonts, ForkStreamIndex.mkvElementPastHead(mkvHead(attachments, fonts)))
+        assertEquals((headerBytes + fonts).toInt() + 256 * 1024, ForkLinkPrewarm.grownHeadSize(mkvHead(attachments, fonts), total))
+        // Just under the ceiling: smaller margin. Past it (27 MB seen): the 1 MB head stays.
+        val max = ForkLinkPrewarm.MAX_HEAD_BYTES
+        assertEquals(max, ForkLinkPrewarm.grownHeadSize(mkvHead(attachments, max - headerBytes - 10), total))
+        assertEquals(null, ForkLinkPrewarm.grownHeadSize(mkvHead(attachments, max - headerBytes), total))
+        assertEquals(null, ForkLinkPrewarm.grownHeadSize(mkvHead(attachments, 28_200_000), total))
+    }
+
+    @Test
+    fun headStaysAsItIsWhenTheFirstClusterIsInside() {
+        val total = 1_633_646_311L
+        assertEquals(null, ForkLinkPrewarm.grownHeadSize(mkvHead(0x1F43B675L, 5_000_000), total))
+        // Not Matroska (MP4), or a file shorter than the head it would need.
+        val mp4 = ByteArray(64).also { "ftyp".toByteArray().copyInto(it, 4) }
+        assertEquals(null, ForkLinkPrewarm.grownHeadSize(mp4, total))
+        assertEquals(null, ForkLinkPrewarm.grownHeadSize(mkvHead(0x1941A469L, 5_000_000), 5_000_000))
+    }
+
     @Test
     fun detailPageTailFitsAnMp4MoovOf25Mb() {
         val mb = 1024 * 1024
