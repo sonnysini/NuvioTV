@@ -28,7 +28,8 @@ import java.util.concurrent.ConcurrentHashMap
 internal object ForkLinkPrewarm {
     private const val TAG = "ForkPrewarm"
     private const val TTL_MS = 20 * 60_000L
-    private const val MAX_ENTRIES = 32
+    /** Resolved / alive / prepared links remembered; a full list drops its oldest link, never all of them. */
+    private const val MAX_ENTRIES = 200
     /**
      * Blind tail, kept when the header does not tell where the index starts: covers the Matroska Cues
      * of big remuxes (seen up to 3.6 MB) and an MP4 moov at the end. Also the ceiling for Continue Watching
@@ -37,14 +38,17 @@ internal object ForkLinkPrewarm {
     internal const val TAIL_BYTES = 6 * 1024 * 1024
     /** Detail page: up to this much when the file header says the index is bigger (seen 18.7 MB, an MP4 moov 25 MB). */
     internal const val MAX_TAIL_BYTES = 32 * 1024 * 1024
-    /** All kept tails together (Java heap, 192 MB on the Fire): the oldest go first, never the playing one. */
-    private const val MAX_KEPT_TAIL_BYTES = 48L * 1024 * 1024
+    /**
+     * All kept tails and heads together (Java heap, 192 MB on the Fire): the oldest title goes first, never the
+     * playing one. A film keeps ~2.4 MB (index ~1.4 MB + 1 MB head), an episode ~1.2 MB: about 20 films.
+     */
+    private const val MAX_KEPT_BYTES = 48L * 1024 * 1024
     // First bytes read with the redirect check: enough for the EBML header + SeekHead.
     private const val HEAD_BYTES = 64 * 1024
     private const val ERROR_RETRY_MS = 1_000L
     private const val MIN_TAIL_FILE_BYTES = 64L * 1024 * 1024
-    /** Detail page + the Continue Watching titles prepared on app start. */
-    private const val MAX_TAILS = 4
+    /** Only a safety bound: the memory budget [MAX_KEPT_BYTES] decides how many titles stay prepared. */
+    private const val MAX_TAILS = 64
     /**
      * The start of the file: the header the player reads before the index (seen 7 KB to 823 KB) and
      * the first bytes after it. 1 MB more on a warm connection: the detail page is not slower.
@@ -68,7 +72,8 @@ internal object ForkLinkPrewarm {
     }
 
     fun markReady(url: String) {
-        if (readyAt.size >= MAX_ENTRIES) readyAt.clear()
+        readyAt.remove(url)
+        readyAt.forkDropOldest(MAX_ENTRIES) { it }
         readyAt[url] = SystemClock.elapsedRealtime()
         publishReady()
     }
@@ -91,14 +96,15 @@ internal object ForkLinkPrewarm {
     fun isPrepared(rawUrl: String?): Boolean =
         rawUrl != null && preparedLinks[rawUrl]?.let { tails.containsKey(it) } == true
 
-    // Heads live as long as their tail (at most MAX_TAILS of 1 MB), the playing one is never dropped.
+    // Heads live as long as their tail, inside the same memory budget; the playing one is never dropped.
     private val heads = ConcurrentHashMap<String, HeadBuffer>()
 
     fun headFor(url: String): HeadBuffer? = heads[url]
 
     private fun keepHead(url: String, head: HeadBuffer) {
         heads.keys.filter { it != url && it != playingUrl && !tails.containsKey(it) }.forEach { heads.remove(it) }
-        if (heads.size >= MAX_TAILS) heads.keys.firstOrNull { it != url && it != playingUrl }?.let { heads.remove(it) }
+        heads.remove(url)
+        makeRoom(head.size.toLong(), keep = url, newTail = false)
         heads[url] = head
     }
 
@@ -109,18 +115,26 @@ internal object ForkLinkPrewarm {
         playingUrl = url
     }
 
-    // Oldest tail first: a full set drops only the oldest one, never the playing one.
+    // Oldest title first: a full memory drops only the oldest ones, never the playing one.
     private val tailOrder = java.util.concurrent.ConcurrentLinkedQueue<String>()
 
-    private fun keepTail(url: String, tail: TailBuffer) {
-        tailOrder.remove(url)
-        tails.remove(url)
-        while (tails.size >= MAX_TAILS || tails.values.sumOf { it.size.toLong() } + tail.size > MAX_KEPT_TAIL_BYTES) {
-            val oldest = tailOrder.firstOrNull { it != playingUrl } ?: break
+    private fun keptBytes(): Long =
+        tails.values.sumOf { it.size.toLong() } + heads.values.sumOf { it.size.toLong() }
+
+    /** Drops the oldest titles (tail and head) until [extra] bytes more fit, never [keep] nor the playing one. */
+    private fun makeRoom(extra: Long, keep: String, newTail: Boolean) {
+        while ((newTail && tails.size >= MAX_TAILS) || keptBytes() + extra > MAX_KEPT_BYTES) {
+            val oldest = tailOrder.firstOrNull { it != playingUrl && it != keep } ?: break
             tailOrder.remove(oldest)
             tails.remove(oldest)
             heads.remove(oldest)
         }
+    }
+
+    private fun keepTail(url: String, tail: TailBuffer) {
+        tailOrder.remove(url)
+        tails.remove(url)
+        makeRoom(tail.size.toLong(), keep = url, newTail = true)
         tails[url] = tail
         tailOrder.add(url)
     }
@@ -139,7 +153,8 @@ internal object ForkLinkPrewarm {
 
     fun remember(url: String, resolvedUrl: String) {
         if (canonical(resolvedUrl) == canonical(url)) return
-        if (entries.size >= MAX_ENTRIES) entries.clear()
+        entries.remove(url)
+        entries.forkDropOldest(MAX_ENTRIES) { it.atMs }
         entries[url] = Entry(resolvedUrl, SystemClock.elapsedRealtime())
     }
 
@@ -276,7 +291,10 @@ internal object ForkLinkPrewarm {
                         ) response.body?.bytes() else null
                         if (bytes != null && bytes.size == tailBytes) {
                             keepTail(url, TailBuffer(totalLength, bytes))
-                            if (preparedLinks.size >= MAX_ENTRIES) preparedLinks.clear()
+                            if (preparedLinks.size >= MAX_ENTRIES) {
+                                // Links whose tail went to other titles go first; the kept tails are far fewer.
+                                preparedLinks.entries.removeIf { !tails.containsKey(it.value) }
+                            }
                             preparedLinks[rawUrl] = url
                         }
                         Log.i(
@@ -412,6 +430,17 @@ internal object ForkLinkPrewarm {
         header?.substringAfterLast('/', "")?.trim()?.toLongOrNull()?.takeIf { it > 0 }
 
     private fun canonical(url: String): String = url.toHttpUrlOrNull()?.toString() ?: url
+}
+
+/**
+ * Fork: a full map of remembered links drops its oldest entries (by [at]) until one more fits, instead of
+ * starting over: the titles prepared last keep their links.
+ */
+internal fun <V> MutableMap<String, V>.forkDropOldest(max: Int, at: (V) -> Long) {
+    while (size >= max) {
+        val oldest = this.entries.minByOrNull { at(it.value) }?.key ?: return
+        remove(oldest)
+    }
 }
 
 /** Bytes of a stream kept in memory, at file positions [start, end). Pure Kotlin so it can be unit tested. */

@@ -98,6 +98,17 @@ class ForkTailBufferTest {
     }
 
     @Test
+    fun aFullLinkListDropsOnlyItsOldestLinks() {
+        val links = HashMap<String, Long>()
+        (1..5).forEach { links["u$it"] = it * 10L }
+        links.forkDropOldest(5) { it }
+        assertEquals(setOf("u2", "u3", "u4", "u5"), links.keys)
+        links["u6"] = 60L
+        links.forkDropOldest(3) { it }
+        assertEquals(setOf("u5", "u6"), links.keys)
+    }
+
+    @Test
     fun onlyAMissingServerIsUnreachable() {
         assertTrue(ForkLinkPrewarm.isUnreachable(java.net.ConnectException("Failed to connect to /192.168.1.101:7171")))
         assertTrue(ForkLinkPrewarm.isUnreachable(java.net.NoRouteToHostException()))

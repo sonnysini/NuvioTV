@@ -386,6 +386,7 @@ fun ModernHomeContent(
                 expandedCatalogFocusKey.value = selection.focusKey
             }
         }
+        ForkHomeExpandPrewarm(expandedCatalogFocusKey.value?.let { key -> focusedCatalogSelection.value?.takeIf { it.focusKey == key }?.payload }) // fork
 
         LaunchedEffect(
             focusedCatalogSelection.value?.focusKey,

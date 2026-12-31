@@ -553,6 +553,21 @@ class SourcePrefetchViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Fork (home poster prefetch): stops the title's search if it is still running (a finished one keeps its
+     * results and its prepared link) and forgets the title, so the next [start] runs even for the same one.
+     */
+    fun stop() {
+        job?.cancel()
+        prewarmJob?.cancel()
+        target?.let { cancelSearch(it, bingeGroupOfTarget) }
+        target = null
+        pendingReady = null
+        prewarmDone = false
+        pickedUrl = null
+        pickedStream = null
+    }
+
     override fun onCleared() {
         job?.cancel()
         prewarmJob?.cancel()

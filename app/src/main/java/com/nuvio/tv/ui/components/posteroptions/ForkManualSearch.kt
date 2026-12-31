@@ -161,11 +161,20 @@ object ForkManualSearch {
         return if (latest.isCompleted()) episodes.getOrNull(index + 1) ?: episodes[index] else episodes[index]
     }
 
-    private suspend fun canonicalId(tmdb: TmdbService, item: MetaPreview, isSeries: Boolean): String {
-        if (item.id.startsWith("tt")) return item.id
-        val tmdbNumber = parseContentIds(item.id).tmdb ?: item.id.toIntOrNull() ?: return item.id
+    private suspend fun canonicalId(tmdb: TmdbService, item: MetaPreview, isSeries: Boolean): String =
+        canonicalId(tmdb, item.id, isSeries)
+
+    /** The IMDb id of a catalog item (tt as is, tmdb ids through TMDB), else the id itself. */
+    internal suspend fun canonicalId(context: Context, id: String, isSeries: Boolean): String {
+        val deps = EntryPointAccessors.fromApplication(context.applicationContext, ForkManualSearchEntryPoint::class.java)
+        return canonicalId(deps.tmdbService(), id, isSeries)
+    }
+
+    private suspend fun canonicalId(tmdb: TmdbService, id: String, isSeries: Boolean): String {
+        if (id.startsWith("tt")) return id
+        val tmdbNumber = parseContentIds(id).tmdb ?: id.toIntOrNull() ?: return id
         val imdb = runCatching { tmdb.tmdbToImdb(tmdbNumber, if (isSeries) "tv" else "movie") }.getOrNull()
-        return imdb?.takeIf { it.isNotBlank() } ?: item.id
+        return imdb?.takeIf { it.isNotBlank() } ?: id
     }
 
     private suspend fun fetchMeta(repo: MetaRepository, type: String, id: String): Meta? {
