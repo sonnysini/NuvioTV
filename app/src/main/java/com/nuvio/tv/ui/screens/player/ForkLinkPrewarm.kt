@@ -29,7 +29,11 @@ internal object ForkLinkPrewarm {
     private const val TAG = "ForkPrewarm"
     private const val TTL_MS = 20 * 60_000L
     private const val MAX_ENTRIES = 32
-    /** Covers the Matroska Cues of big remuxes (seen up to 3.6 MB) and an MP4 moov at the end. */
+    /**
+     * Blind tail, kept when the header does not tell where the index starts: covers the Matroska Cues
+     * of big remuxes (seen up to 3.6 MB) and an MP4 moov at the end. Also the ceiling for Continue Watching
+     * and the next episode.
+     */
     internal const val TAIL_BYTES = 6 * 1024 * 1024
     /** Detail page: up to this much when the file header says the index is bigger (seen 18.7 MB, an MP4 moov 25 MB). */
     internal const val MAX_TAIL_BYTES = 32 * 1024 * 1024
@@ -350,8 +354,9 @@ internal object ForkLinkPrewarm {
     }
 
     /**
-     * [TAIL_BYTES], or the whole index (Matroska Cues, MP4 moov) when the header says it starts earlier and it fits
-     * in [maxTailBytes]. An index bigger than that keeps the fixed tail (the player reads it itself).
+     * Exactly the index (Matroska Cues, MP4 moov) to the end of the file when the header tells where it starts
+     * and it fits in [maxTailBytes], however small: the player opens the file right there (seen 40 KB to 3 MB on
+     * 70 Matroska files, only Tags after the Cues). Unknown or bigger index: the fixed [TAIL_BYTES], as before.
      */
     internal fun tailSize(head: ByteArray?, totalLength: Long, maxTailBytes: Int): Int =
         tailSizeAt(head?.let { ForkStreamIndex.indexPosition(it) }, totalLength, maxTailBytes)
@@ -360,7 +365,7 @@ internal object ForkLinkPrewarm {
     internal fun tailSizeAt(indexAt: Long?, totalLength: Long, maxTailBytes: Int): Int {
         val cues = indexAt ?: return TAIL_BYTES
         val needed = totalLength - cues
-        return if (needed in (TAIL_BYTES + 1)..maxTailBytes.toLong()) needed.toInt() else TAIL_BYTES
+        return if (needed in 1..maxTailBytes.toLong()) needed.toInt() else TAIL_BYTES
     }
 
     /**

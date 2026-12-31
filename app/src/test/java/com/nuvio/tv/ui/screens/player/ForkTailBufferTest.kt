@@ -82,6 +82,22 @@ class ForkTailBufferTest {
     }
 
     @Test
+    fun tailIsExactlyTheIndexWhenTheHeaderTellsWhereItStarts() {
+        val mb = 1024L * 1024
+        val total = 83_100_000_000L
+        // Small Matroska indexes (Spider-Man remux 2.7 MB, an episode 40 KB): just them, no 6 MB floor.
+        assertEquals(2_831_155, ForkLinkPrewarm.tailSizeAt(total - 2_831_155, total, ForkLinkPrewarm.MAX_TAIL_BYTES))
+        assertEquals(41_943, ForkLinkPrewarm.tailSizeAt(total - 41_943, total, ForkLinkPrewarm.TAIL_BYTES))
+        // Exactly the ceiling still fits; one byte more keeps the blind tail.
+        assertEquals(ForkLinkPrewarm.TAIL_BYTES, ForkLinkPrewarm.tailSizeAt(total - 6 * mb, total, ForkLinkPrewarm.TAIL_BYTES))
+        assertEquals(ForkLinkPrewarm.TAIL_BYTES, ForkLinkPrewarm.tailSizeAt(total - 6 * mb - 1, total, ForkLinkPrewarm.TAIL_BYTES))
+        // Unknown index, or a position past the end: the blind tail as before.
+        assertEquals(ForkLinkPrewarm.TAIL_BYTES, ForkLinkPrewarm.tailSizeAt(null, total, ForkLinkPrewarm.MAX_TAIL_BYTES))
+        assertEquals(ForkLinkPrewarm.TAIL_BYTES, ForkLinkPrewarm.tailSizeAt(total, total, ForkLinkPrewarm.MAX_TAIL_BYTES))
+        assertEquals(ForkLinkPrewarm.TAIL_BYTES, ForkLinkPrewarm.tailSizeAt(total + 10, total, ForkLinkPrewarm.MAX_TAIL_BYTES))
+    }
+
+    @Test
     fun onlyAMissingServerIsUnreachable() {
         assertTrue(ForkLinkPrewarm.isUnreachable(java.net.ConnectException("Failed to connect to /192.168.1.101:7171")))
         assertTrue(ForkLinkPrewarm.isUnreachable(java.net.NoRouteToHostException()))
