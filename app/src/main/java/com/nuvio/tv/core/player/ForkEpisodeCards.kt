@@ -77,24 +77,34 @@ object ForkEpisodeCards {
     }
 
     /**
-     * [streams] with their verdicts, the ones named as another episode moved to the end of the run
-     * of their own source, so source headers stay where they are.
+     * [streams] with their verdicts, ordered inside the run of each source as autoplay picks:
+     * confirmed first, then unclear, then the ones named as another episode. Source headers stay
+     * where they are and each group keeps the addon's own order.
      */
-    fun sinkOtherEpisodes(streams: List<Stream>, card: ForkEpisodeCard?): List<Pair<Stream, ForkEpisodeCard.Verdict?>> {
+    fun orderByEpisodeCard(streams: List<Stream>, card: ForkEpisodeCard?): List<Pair<Stream, ForkEpisodeCard.Verdict?>> {
         if (card == null) return streams.map { it to null }
         val judged = streams.map { it to card.judge(nameOf(it)) }
-        if (judged.none { it.second.kind == ForkEpisodeCard.Kind.OTHER }) return judged
-        val out = ArrayList<Pair<Stream, ForkEpisodeCard.Verdict?>>(judged.size)
+        return orderWithinRuns(
+            judged,
+            sameRun = { a, b -> a.first.addonName == b.first.addonName && a.first.pluginSourceName == b.first.pluginSourceName },
+            rank = { rankOf(it.second.kind) }
+        )
+    }
+
+    internal fun rankOf(kind: ForkEpisodeCard.Kind): Int = when (kind) {
+        ForkEpisodeCard.Kind.CONFIRMED -> 0
+        ForkEpisodeCard.Kind.UNCERTAIN -> 1
+        ForkEpisodeCard.Kind.OTHER -> 2
+    }
+
+    /** Stable reorder by [rank] inside each run of consecutive items that [sameRun] keeps together. */
+    internal fun <T> orderWithinRuns(items: List<T>, sameRun: (T, T) -> Boolean, rank: (T) -> Int): List<T> {
+        val out = ArrayList<T>(items.size)
         var i = 0
-        while (i < judged.size) {
-            val head = judged[i].first
-            var j = i
-            while (j < judged.size && judged[j].first.addonName == head.addonName &&
-                judged[j].first.pluginSourceName == head.pluginSourceName
-            ) j++
-            val run = judged.subList(i, j)
-            out += run.filter { it.second.kind != ForkEpisodeCard.Kind.OTHER }
-            out += run.filter { it.second.kind == ForkEpisodeCard.Kind.OTHER }
+        while (i < items.size) {
+            var j = i + 1
+            while (j < items.size && sameRun(items[i], items[j])) j++
+            out += items.subList(i, j).sortedBy(rank) // sortedBy is stable
             i = j
         }
         return out

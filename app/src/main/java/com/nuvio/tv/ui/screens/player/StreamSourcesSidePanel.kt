@@ -105,12 +105,12 @@ internal fun StreamSourcesSidePanel(
         }
     }
 
-    // Fork (sonnysini): sources named as another episode go to the end of their source, greyed out.
+    // Fork (sonnysini): inside each source confirmed first, then unclear, another episode last and greyed out.
     val forkEpisodeCard = remember(uiState.currentVideoId, uiState.currentSeason, uiState.currentEpisode) {
         com.nuvio.tv.core.player.ForkEpisodeCards.cardFor(uiState.currentVideoId, uiState.currentSeason, uiState.currentEpisode)
     }
     val forkJudged = remember(uiState.sourceFilteredStreams, forkEpisodeCard) {
-        com.nuvio.tv.core.player.ForkEpisodeCards.sinkOtherEpisodes(uiState.sourceFilteredStreams, forkEpisodeCard)
+        com.nuvio.tv.core.player.ForkEpisodeCards.orderByEpisodeCard(uiState.sourceFilteredStreams, forkEpisodeCard)
     }
     val forkStreams = remember(forkJudged) { forkJudged.map { it.first } }
     val forkOnlyOtherEpisodes = forkJudged.isNotEmpty() &&

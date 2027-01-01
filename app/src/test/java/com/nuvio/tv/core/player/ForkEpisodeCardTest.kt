@@ -94,4 +94,35 @@ class ForkEpisodeCardTest {
         assertEquals(Kind.CONFIRMED, ForkEpisodeCard.build((1..37).map { Episode(1, it, listOf("Death Note ep $it")) }, 1, 18, null)!!
             .judge("Death.Note.E18.Compagni.iTALiAN.AC3.BDRip.x265-CORSAiR.mkv").kind)
     }
+
+    @Test
+    fun `inside each source confirmed come first, then unclear, another episode last`() {
+        // JJK S2E5 from AIO Casa via kitsu:45857:29 (TMDB S1E29): the JJK 0 movie was first.
+        val jjk = (1..59).map { Episode(1, it, listOf(if (it == 29) "Talento sprecato" else "JJK $it"), if (it > 24) 2 else 1, if (it > 24) it - 24 else it) }
+        val card = ForkEpisodeCard.build(jjk, 1, 29, "kitsu:45857:29")!!
+        val names = listOf(
+            "AIO" to "Jujutsu Kaisen 0 [2021] 1080p Hybrid ITA BDRip x265 TrueHD 5.1 Kira [SEV].mkv",
+            "AIO" to "Jujutsu Kaisen S02E29 1080p WEBDL x265 iTA ENG JAP AAC MultiSubs - iDN_CreW.mkv",
+            "AIO" to "Jujutsu Kaisen S02E04 1080p WEBDL x265 iTA - iDN_CreW.mkv",
+            "AIO" to "Jujutsu Kaisen - 29 - Talento sprecato.mkv",
+            "AU" to "Jujutsu Kaisen 0 [2021].mkv",
+            "AU" to "Jujutsu Kaisen - Ep 29 (Talento sprecato).mkv"
+        )
+        val ordered = ForkEpisodeCards.orderWithinRuns(
+            names.map { it to card.judge(it.second).kind },
+            sameRun = { a, b -> a.first.first == b.first.first },
+            rank = { ForkEpisodeCards.rankOf(it.second) }
+        ).map { it.first.second.take(22) to it.second }
+        assertEquals(
+            listOf(
+                "Jujutsu Kaisen - 29 - " to Kind.CONFIRMED,
+                "Jujutsu Kaisen 0 [2021" to Kind.UNCERTAIN,
+                "Jujutsu Kaisen S02E29 " to Kind.UNCERTAIN,
+                "Jujutsu Kaisen S02E04 " to Kind.OTHER,
+                "Jujutsu Kaisen - Ep 29" to Kind.CONFIRMED,
+                "Jujutsu Kaisen 0 [2021" to Kind.UNCERTAIN
+            ),
+            ordered
+        )
+    }
 }

@@ -1181,9 +1181,9 @@ private fun StreamsList(
     onFocusChanged: (Boolean) -> Unit = {},
     onExpandStreams: () -> Unit = {}
 ) {
-    // Fork (sonnysini): sources named as another episode go to the end of their source, greyed out.
+    // Fork (sonnysini): inside each source confirmed first, then unclear, another episode last and greyed out.
     val forkJudged = remember(streams, episodeCard) {
-        com.nuvio.tv.core.player.ForkEpisodeCards.sinkOtherEpisodes(streams, episodeCard)
+        com.nuvio.tv.core.player.ForkEpisodeCards.orderByEpisodeCard(streams, episodeCard)
     }
     @Suppress("NAME_SHADOWING")
     val streams = remember(forkJudged) { forkJudged.map { it.first } }
