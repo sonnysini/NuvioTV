@@ -27,7 +27,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  FEATURE_BRANCH: sonny/autoplay-priority
+  FEATURE_BRANCH: sonny/episode-card
   # Pinned upstream release. Move it only on purpose (new stable, or a beta worth having).
   UPSTREAM_TAG: 1.2.0-beta.11
   UPSTREAM: https://github.com/NuvioMedia/NuvioTV.git
@@ -173,6 +173,7 @@ jobs:
           :app:testFullReleaseUnitTest
           --tests 'com.nuvio.tv.core.player.AutoPlayPriorityTest'
           --tests 'com.nuvio.tv.core.player.StreamAutoPlaySelectorTest'
+          --tests 'com.nuvio.tv.core.player.ForkEpisodeCardTest'
           --tests 'com.nuvio.tv.data.repository.StreamSearchSessionCacheForkTest'
           --tests 'com.nuvio.tv.ui.screens.player.ForkTailBufferTest'
           --tests 'com.nuvio.tv.core.player.ForkDeadLinksTest'
@@ -185,30 +186,10 @@ jobs:
           --tests 'com.nuvio.tv.core.forkapi.ForkSettingsCodecTest'
           :app:assembleFullRelease --stacktrace
 
-      - name: Publish release
+      - name: Upload test APK (no release, the in-app updater does not see it)
         if: steps.up.outputs.skip != 'true'
-        env:
-          TAG: ${{ steps.up.outputs.tag }}
-          FORK_TAG: ${{ steps.up.outputs.fork_tag }}
-          OLD_TAGS: ${{ steps.up.outputs.old_tags }}
-          PRERELEASE: ${{ steps.up.outputs.prerelease }}
-          HEAD_SHA: ${{ steps.rebase.outputs.head }}
-        run: |
-          mapfile -t apks < <(find app/build/outputs/apk/full/release -maxdepth 1 -name '*.apk' | sort)
-          (( ${#apks[@]} > 0 )) || { echo "No APK produced" >&2; exit 1; }
-          cat > notes.md <<EOF
-          Build personale di NuvioTV **$TAG** (ufficiale) + patch del fork.
-
-          - Package: \`$FORK_APPLICATION_ID\` (convive con l'app ufficiale)
-          - Patch: priorità fonti a cascata per l'autoplay (Impostazioni → Riproduzione → Selezione stream → Priorità fonti)
-          - Sorgente: tag upstream \`$TAG\` + \`fork.patch\` allegato (commit ricostruito \`$HEAD_SHA\`), licenza GPL-3.0
-          EOF
-          sed -i 's/^          //' notes.md
-          args=("$FORK_TAG" --target fork-ci --title "NuvioTV $FORK_TAG" --notes-file notes.md)
-          [ "$PRERELEASE" = "true" ] && args+=(--prerelease) || args+=(--latest)
-          gh release create -R "$GITHUB_REPOSITORY" "${args[@]}" "${apks[@]}" fork.patch
-          # Older builds of the same upstream tag are superseded: remove them.
-          for old in $OLD_TAGS; do
-            [ "$old" = "$FORK_TAG" ] && continue
-            gh release delete "$old" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag || echo "::warning::could not delete $old"
-          done
+        uses: actions/upload-artifact@v4
+        with:
+          name: epcard-apk
+          path: app/build/outputs/apk/full/release/*.apk
+          retention-days: 3
