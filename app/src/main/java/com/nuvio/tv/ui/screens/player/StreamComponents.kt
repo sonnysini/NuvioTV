@@ -26,6 +26,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -87,7 +88,8 @@ internal fun StreamItem(
     badgePlacement: StreamBadgePlacement = StreamBadgePlacement.BOTTOM,
     onClick: () -> Unit,
     onFocusChanged: ((Boolean) -> Unit)? = null,
-    onUpKey: (() -> Unit)? = null
+    onUpKey: (() -> Unit)? = null,
+    forkOtherReason: String? = null // fork: source named as another episode, greyed out
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -115,6 +117,7 @@ internal fun StreamItem(
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
+            .then(if (forkOtherReason != null) Modifier.alpha(0.5f) else Modifier)
             .then(if (focusRequester != null && requestInitialFocus) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged {
                 onFocusChanged?.invoke(it.isFocused)
@@ -208,6 +211,14 @@ internal fun StreamItem(
                             color = NuvioTheme.extendedColors.textSecondary
                         )
                     }
+                }
+
+                if (forkOtherReason != null) {
+                    Text(
+                        text = forkOtherReason,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = NuvioTheme.extendedColors.textSecondary
+                    )
                 }
 
                 if (hasBadges && badgePlacement == StreamBadgePlacement.BOTTOM) {

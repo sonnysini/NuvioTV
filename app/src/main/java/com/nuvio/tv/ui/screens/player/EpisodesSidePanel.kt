@@ -212,9 +212,20 @@ private fun EpisodeStreamsView(
         }
     }
 
-    val streamKeys = remember(uiState.episodeFilteredStreams) {
+    // Fork (sonnysini): sources named as another episode go to the end of their source, greyed out.
+    val forkEpisodeCard = remember(uiState.episodeStreamsForVideoId, uiState.episodeStreamsSeason, uiState.episodeStreamsEpisode) {
+        com.nuvio.tv.core.player.ForkEpisodeCards.cardFor(uiState.episodeStreamsForVideoId, uiState.episodeStreamsSeason, uiState.episodeStreamsEpisode)
+    }
+    val forkJudged = remember(uiState.episodeFilteredStreams, forkEpisodeCard) {
+        com.nuvio.tv.core.player.ForkEpisodeCards.sinkOtherEpisodes(uiState.episodeFilteredStreams, forkEpisodeCard)
+    }
+    val forkStreams = remember(forkJudged) { forkJudged.map { it.first } }
+    val forkOnlyOtherEpisodes = forkJudged.isNotEmpty() &&
+        forkJudged.all { it.second?.kind == com.nuvio.tv.core.player.ForkEpisodeCard.Kind.OTHER }
+
+    val streamKeys = remember(forkStreams) {
         val seen = mutableMapOf<String, Int>()
-        uiState.episodeFilteredStreams.map { stream ->
+        forkStreams.map { stream ->
             val base = stream.stableKey(0)
             val count = seen.getOrDefault(base, 0)
             seen[base] = count + 1
@@ -413,7 +424,7 @@ private fun EpisodeStreamsView(
             )
         }
 
-        uiState.episodeFilteredStreams.isEmpty() -> {
+        forkStreams.isEmpty() -> {
             Text(
                 text = stringResource(R.string.episodes_panel_no_streams),
                 style = MaterialTheme.typography.bodyLarge,
@@ -482,30 +493,44 @@ private fun EpisodeStreamsView(
                         }
                     }
             ) {
-                itemsIndexed(uiState.episodeFilteredStreams, key = { index, _ ->
+                itemsIndexed(forkStreams, key = { index, _ ->
                     streamKeys[index]
                 }) { index, stream ->
-                    StreamItem(
-                        stream = stream,
-                        focusRequester = streamFocusRequesters.getValue(streamKeys[index]),
-                        showFileSizeBadges = uiState.showFileSizeBadges,
-                        showAddonLogo = uiState.showAddonLogo,
-                        badgePlacement = uiState.streamBadgePlacement,
-                        onClick = { onStreamSelected(stream) },
-                        onFocusChanged = { focused ->
-                            if (focused) {
-                                focusedStreamKey = streamKeys[index]
-                            }
-                            if (index == 0) {
-                                firstCardHasFocus = focused
-                            }
-                        },
-                        onUpKey = if (index == 0 && chipFocusRequesters.isNotEmpty()) {{
-                            val idx = if (uiState.episodeSelectedAddonFilter == null) 1
-                                      else orderedAddonNames.indexOf(uiState.episodeSelectedAddonFilter) + 2
-                            requestChipFocus(idx)
-                        }} else null
-                    )
+                    Column {
+                        if (index == 0 && forkOnlyOtherEpisodes) {
+                            // fork: every source here is named as another episode
+                            Text(
+                                text = "Nessun link di questo episodio",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = NuvioTheme.extendedColors.textSecondary,
+                                modifier = Modifier.padding(bottom = NuvioTheme.spacing.sm)
+                            )
+                        }
+                        StreamItem(
+                            stream = stream,
+                            forkOtherReason = forkJudged.getOrNull(index)?.second
+                                ?.takeIf { it.kind == com.nuvio.tv.core.player.ForkEpisodeCard.Kind.OTHER }
+                                ?.let { "✕ Altro episodio · ${it.reason}" },
+                            focusRequester = streamFocusRequesters.getValue(streamKeys[index]),
+                            showFileSizeBadges = uiState.showFileSizeBadges,
+                            showAddonLogo = uiState.showAddonLogo,
+                            badgePlacement = uiState.streamBadgePlacement,
+                            onClick = { onStreamSelected(stream) },
+                            onFocusChanged = { focused ->
+                                if (focused) {
+                                    focusedStreamKey = streamKeys[index]
+                                }
+                                if (index == 0) {
+                                    firstCardHasFocus = focused
+                                }
+                            },
+                            onUpKey = if (index == 0 && chipFocusRequesters.isNotEmpty()) {{
+                                val idx = if (uiState.episodeSelectedAddonFilter == null) 1
+                                          else orderedAddonNames.indexOf(uiState.episodeSelectedAddonFilter) + 2
+                                requestChipFocus(idx)
+                            }} else null
+                        )
+                    }
                 }
             }
         }
