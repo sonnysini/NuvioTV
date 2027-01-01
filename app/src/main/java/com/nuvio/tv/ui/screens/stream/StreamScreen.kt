@@ -1485,7 +1485,6 @@ private fun StreamCard(
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (forkOtherReason != null) Modifier.alpha(0.5f) else Modifier)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged {
                 isFocused = it.isFocused
@@ -1513,6 +1512,8 @@ private fun StreamCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                // fork: only the content is greyed, the focus ring stays full
+                .then(if (forkOtherReason != null) Modifier.alpha(if (isFocused) 0.8f else 0.5f) else Modifier)
                 .padding(NuvioTheme.spacing.lg),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.lg)

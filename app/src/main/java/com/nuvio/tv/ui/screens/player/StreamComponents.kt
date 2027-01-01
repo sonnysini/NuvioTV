@@ -93,6 +93,7 @@ internal fun StreamItem(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    var forkFocused by remember { mutableStateOf(false) } // fork
     val unknownStreamLabel = stringResource(R.string.stream_unknown)
     val streamName = remember(stream, unknownStreamLabel) { stream.getDisplayNameOrNull() ?: unknownStreamLabel }
     val streamDescription = remember(stream) { stream.getDisplayDescription() }
@@ -117,9 +118,9 @@ internal fun StreamItem(
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (forkOtherReason != null) Modifier.alpha(0.5f) else Modifier)
             .then(if (focusRequester != null && requestInitialFocus) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged {
+                forkFocused = it.isFocused
                 onFocusChanged?.invoke(it.isFocused)
             }
             .then(if (onUpKey != null) Modifier.onKeyEvent { event ->
@@ -151,6 +152,8 @@ internal fun StreamItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                // fork: only the content is greyed, the focus ring stays full
+                .then(if (forkOtherReason != null) Modifier.alpha(if (forkFocused) 0.8f else 0.5f) else Modifier)
                 .padding(NuvioTheme.spacing.lg),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.lg)
