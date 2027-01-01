@@ -186,10 +186,15 @@ jobs:
           --tests 'com.nuvio.tv.core.forkapi.ForkSettingsCodecTest'
           :app:assembleFullRelease --stacktrace
 
-      - name: Upload test APK (no release, the in-app updater does not see it)
+      - name: Upload test APK as a DRAFT release (drafts are invisible to the in-app updater and to releases/latest)
         if: steps.up.outputs.skip != 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: epcard-apk
-          path: app/build/outputs/apk/full/release/*.apk
-          retention-days: 3
+        env:
+          FORK_TAG: ${{ steps.up.outputs.fork_tag }}
+        run: |
+          apk=app/build/outputs/apk/full/release/app-full-armeabi-v7a-release.apk
+          [ -f "$apk" ] || { echo "No v7a APK" >&2; exit 1; }
+          # Artifacts download slowly (~140 KB/s): a draft release asset comes from the fast release CDN.
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq '.[]|select(.draft and .name=="epcard-test")|.id'); do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id" || true
+          done
+          gh release create "test-$FORK_TAG" -R "$GITHUB_REPOSITORY" --draft --target fork-ci-epcard --title epcard-test --notes "Build di PROVA (bozza, non pubblicata)" "$apk"
