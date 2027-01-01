@@ -1509,123 +1509,130 @@ private fun StreamCard(
         ),
         scale = CardDefaults.scale(focusedScale = 1f)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                // fork: only the content is greyed, the focus ring stays full
-                .then(if (forkOtherReason != null) Modifier.alpha(if (isFocused) 0.8f else 0.5f) else Modifier)
-                .padding(NuvioTheme.spacing.lg),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.lg)
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs)
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    // fork: only the content is greyed (focused too), the focus ring stays full
+                    .then(if (forkOtherReason != null) Modifier.alpha(0.5f) else Modifier)
+                    .padding(NuvioTheme.spacing.lg),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.lg)
             ) {
-                if (hasBadges && badgePlacement == StreamBadgePlacement.TOP) {
-                    if (stream.badges.isNotEmpty() || (showFileSizeBadges && stream.behaviorHints?.videoSize != null)) {
-                        StreamBadgeChips(
-                            badges = stream.badges,
-                            fileSizeBytes = stream.behaviorHints?.videoSize,
-                            showFileSizeBadge = showFileSizeBadges,
-                            animate = shouldAnimateBadges,
-                            focused = isFocused
-                        )
-                    } else {
-                        Spacer(modifier = Modifier.height(20.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs)
+                ) {
+                    if (hasBadges && badgePlacement == StreamBadgePlacement.TOP) {
+                        if (stream.badges.isNotEmpty() || (showFileSizeBadges && stream.behaviorHints?.videoSize != null)) {
+                            StreamBadgeChips(
+                                badges = stream.badges,
+                                fileSizeBytes = stream.behaviorHints?.videoSize,
+                                showFileSizeBadge = showFileSizeBadges,
+                                animate = shouldAnimateBadges,
+                                focused = isFocused
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.height(20.dp))
+                        }
+                        Spacer(modifier = Modifier.height(NuvioTheme.spacing.xxs))
                     }
-                    Spacer(modifier = Modifier.height(NuvioTheme.spacing.xxs))
+
+                    Row(
+                        modifier = Modifier.align(streamName.contentTextDirection().toAbsoluteAlignment()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)
+                    ) {
+                        Text(
+                            text = streamName,
+                            modifier = Modifier.weight(1f, fill = false),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                textDirection = streamName.contentTextDirection()
+                            ),
+                            color = NuvioTheme.colors.TextPrimary
+                        )
+                        if (label != null) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = NuvioTheme.colors.Secondary,
+                                maxLines = 1
+                            )
+                        }
+                        com.nuvio.tv.ui.components.ForkPreparedPill(stream) // fork
+                    }
+
+                    streamDescription?.let { description ->
+                        if (description.isNotBlank() && description != streamName) {
+                            Text(
+                                text = description,
+                                modifier = Modifier.align(description.contentTextDirection().toAbsoluteAlignment()),
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    textDirection = description.contentTextDirection()
+                                ),
+                                color = NuvioTheme.extendedColors.textSecondary
+                            )
+                        }
+                    }
+
+                    if (hasBadges && badgePlacement == StreamBadgePlacement.BOTTOM) {
+                        if (stream.badges.isNotEmpty() || (showFileSizeBadges && stream.behaviorHints?.videoSize != null)) {
+                            StreamBadgeChips(
+                                badges = stream.badges,
+                                fileSizeBytes = stream.behaviorHints?.videoSize,
+                                showFileSizeBadge = showFileSizeBadges,
+                                animate = shouldAnimateBadges,
+                                focused = isFocused,
+                                modifier = Modifier.padding(top = NuvioTheme.spacing.xxs)
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.height(22.dp))
+                        }
+                    }
                 }
 
-                Row(
-                    modifier = Modifier.align(streamName.contentTextDirection().toAbsoluteAlignment()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)
-                ) {
-                    Text(
-                        text = streamName,
-                        modifier = Modifier.weight(1f, fill = false),
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            textDirection = streamName.contentTextDirection()
-                        ),
-                        color = NuvioTheme.colors.TextPrimary
-                    )
-                    if (label != null) {
+                if (showAddonLogo) {
+                    Column(
+                        horizontalAlignment = Alignment.End
+                    ) {
+                        if (addonLogoModel != null) {
+                            AsyncImage(
+                                model = addonLogoModel,
+                                // Decorative: the addon name is announced by the sibling Text below,
+                                // so naming the logo too would duplicate it in the merged card.
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .size(NuvioTheme.spacing.xxl)
+                                    .clip(RoundedCornerShape(NuvioTheme.radii.xs)),
+                                contentScale = ContentScale.Fit
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(NuvioTheme.spacing.xs))
+
                         Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = NuvioTheme.colors.Secondary,
+                            text = stream.addonName,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                textDirection = stream.addonName.contentTextDirection()
+                            ),
+                            color = NuvioTheme.extendedColors.textTertiary,
                             maxLines = 1
                         )
                     }
-                    com.nuvio.tv.ui.components.ForkPreparedPill(stream) // fork
-                }
-
-                streamDescription?.let { description ->
-                    if (description.isNotBlank() && description != streamName) {
-                        Text(
-                            text = description,
-                            modifier = Modifier.align(description.contentTextDirection().toAbsoluteAlignment()),
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                textDirection = description.contentTextDirection()
-                            ),
-                            color = NuvioTheme.extendedColors.textSecondary
-                        )
-                    }
-                }
-
-                if (forkOtherReason != null) {
-                    Text(
-                        text = forkOtherReason,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = NuvioTheme.extendedColors.textSecondary
-                    )
-                }
-
-                if (hasBadges && badgePlacement == StreamBadgePlacement.BOTTOM) {
-                    if (stream.badges.isNotEmpty() || (showFileSizeBadges && stream.behaviorHints?.videoSize != null)) {
-                        StreamBadgeChips(
-                            badges = stream.badges,
-                            fileSizeBytes = stream.behaviorHints?.videoSize,
-                            showFileSizeBadge = showFileSizeBadges,
-                            animate = shouldAnimateBadges,
-                            focused = isFocused,
-                            modifier = Modifier.padding(top = NuvioTheme.spacing.xxs)
-                        )
-                    } else {
-                        Spacer(modifier = Modifier.height(22.dp))
-                    }
                 }
             }
-
-            if (showAddonLogo) {
-                Column(
-                    horizontalAlignment = Alignment.End
-                ) {
-                    if (addonLogoModel != null) {
-                        AsyncImage(
-                            model = addonLogoModel,
-                            // Decorative: the addon name is announced by the sibling Text below,
-                            // so naming the logo too would duplicate it in the merged card.
-                            contentDescription = null,
-                            modifier = Modifier
-                                .size(NuvioTheme.spacing.xxl)
-                                .clip(RoundedCornerShape(NuvioTheme.radii.xs)),
-                            contentScale = ContentScale.Fit
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(NuvioTheme.spacing.xs))
-
-                    Text(
-                        text = stream.addonName,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            textDirection = stream.addonName.contentTextDirection()
-                        ),
-                        color = NuvioTheme.extendedColors.textTertiary,
-                        maxLines = 1
-                    )
-                }
+            if (forkOtherReason != null) {
+                // fork: the warning is outside the greyed content, always full red
+                Text(
+                    text = forkOtherReason,
+                    modifier = Modifier.padding(
+                        start = NuvioTheme.spacing.lg,
+                        end = NuvioTheme.spacing.lg,
+                        bottom = NuvioTheme.spacing.lg
+                    ),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = NuvioTheme.colors.Error
+                )
             }
         }
     }
