@@ -173,6 +173,7 @@ jobs:
           :app:testFullReleaseUnitTest
           --tests 'com.nuvio.tv.core.player.AutoPlayPriorityTest'
           --tests 'com.nuvio.tv.core.player.StreamAutoPlaySelectorTest'
+          --tests 'com.nuvio.tv.core.player.ForkEpisodeCardTest'
           --tests 'com.nuvio.tv.data.repository.StreamSearchSessionCacheForkTest'
           --tests 'com.nuvio.tv.ui.screens.player.ForkTailBufferTest'
           --tests 'com.nuvio.tv.core.player.ForkDeadLinksTest'
