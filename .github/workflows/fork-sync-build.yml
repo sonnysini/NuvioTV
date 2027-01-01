@@ -205,7 +205,8 @@ jobs:
           EOF
           sed -i 's/^          //' notes.md
           args=("$FORK_TAG" --target fork-ci --title "NuvioTV $FORK_TAG" --notes-file notes.md)
-          [ "$PRERELEASE" = "true" ] && args+=(--prerelease) || args+=(--latest)
+          # Always "latest", even on upstream betas: the short link points to releases/latest.
+          args+=(--latest)
           gh release create -R "$GITHUB_REPOSITORY" "${args[@]}" "${apks[@]}" fork.patch
           # Older builds of the same upstream tag are superseded: remove them.
           for old in $OLD_TAGS; do
