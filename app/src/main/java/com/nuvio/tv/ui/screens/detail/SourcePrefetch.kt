@@ -341,6 +341,8 @@ class SourcePrefetchViewModel @Inject constructor(
         // show it again with the stream's own badges.
         var cachedLinkMatched = cachedLink == null
 
+        // Fork (sonnysini): the identity card of the episode, see ForkEpisodeCard.
+        val episodeCard = com.nuvio.tv.core.player.ForkEpisodeCards.cardFor(t.videoId, t.season, t.episode)
         fun pick(groups: List<AddonStreams>): Stream? {
             val ordered = StreamAutoPlaySelector.orderAddonStreams(groups, installedAddonOrder, preferredServerNames)
             return StreamAutoPlaySelector.selectAutoPlayStream(
@@ -352,7 +354,8 @@ class SourcePrefetchViewModel @Inject constructor(
                 selectedAddons = settings.streamAutoPlaySelectedAddons,
                 selectedPlugins = settings.streamAutoPlaySelectedPlugins,
                 preferredBingeGroup = persistedBingeGroup,
-                preferBingeGroupInSelection = persistedBingeGroup != null
+                preferBingeGroupInSelection = persistedBingeGroup != null,
+                episodeCard = episodeCard
             )
         }
 
@@ -442,7 +445,7 @@ class SourcePrefetchViewModel @Inject constructor(
             prewarmJob?.join()
             if (!prewarmDone) return
             val ordered = StreamAutoPlaySelector.orderAddonStreams(lastGroups, installedAddonOrder, preferredServerNames)
-            prewarmBackups(ordered.flatMap { it.streams }, settings, installedAddonOrder.toSet())
+            prewarmBackups(ordered.flatMap { it.streams }, settings, installedAddonOrder.toSet(), episodeCard)
         }
     }
 
@@ -454,7 +457,8 @@ class SourcePrefetchViewModel @Inject constructor(
     private suspend fun prewarmBackups(
         streams: List<Stream>,
         settings: com.nuvio.tv.data.local.PlayerSettings,
-        installedAddonNames: Set<String>
+        installedAddonNames: Set<String>,
+        episodeCard: com.nuvio.tv.core.player.ForkEpisodeCard? = null
     ) {
         val primary = pickedStream?.takeIf { it.getStreamUrl() == pickedUrl }
         val tried = mutableSetOf<String>()
@@ -471,7 +475,8 @@ class SourcePrefetchViewModel @Inject constructor(
                 installedAddonNames = installedAddonNames,
                 triedKeys = tried,
                 failedAddonName = primary?.addonName,
-                failedInfoHash = primary?.getEffectiveInfoHash()
+                failedInfoHash = primary?.getEffectiveInfoHash(),
+                episodeCard = episodeCard
             ) ?: break
             tried += next.sourceFallbackKey()
             checked++

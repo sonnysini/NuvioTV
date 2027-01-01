@@ -120,6 +120,11 @@ class MetaRepositoryImpl @Inject constructor(
         val meta: Meta,
         val expiresAtMs: Long
     ) {
+        // Fork (sonnysini): every cached series lends its episode list to the episode check.
+        init {
+            com.nuvio.tv.core.player.ForkEpisodeCards.remember(meta)
+        }
+
         fun isExpired(): Boolean = System.currentTimeMillis() >= expiresAtMs
     }
 

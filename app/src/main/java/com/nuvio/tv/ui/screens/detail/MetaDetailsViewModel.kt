@@ -1861,6 +1861,31 @@ class MetaDetailsViewModel @Inject constructor(
             loadCollectionAsync(enrichment.collectionId, enrichment.collectionName, settings)
         }
 
+        // Fork (sonnysini): the episode check reads the TMDB titles too, and the English ones,
+        // which many release names carry. Fetched apart so the page never waits for them.
+        com.nuvio.tv.core.player.ForkEpisodeCards.remember(updated)
+        if (isSeries && !settings.language.startsWith("en", ignoreCase = true)) {
+            val base = updated
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    val english = tmdbMetadataService.fetchEpisodeEnrichment(
+                        tmdbId = tmdbId,
+                        seasonNumbers = base.videos.mapNotNull { it.season }.distinct(),
+                        language = "en"
+                    )
+                    if (english.isNotEmpty()) {
+                        com.nuvio.tv.core.player.ForkEpisodeCards.remember(
+                            base.copy(videos = base.videos.map { video ->
+                                val key = if (video.season != null && video.episode != null) video.season to video.episode else null
+                                val title = key?.let { english[it]?.title }
+                                if (title.isNullOrBlank()) video else video.copy(title = title)
+                            })
+                        )
+                    }
+                }
+            }
+        }
+
         return updated
     }
 

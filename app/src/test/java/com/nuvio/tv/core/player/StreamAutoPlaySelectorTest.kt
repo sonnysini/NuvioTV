@@ -597,6 +597,64 @@ class StreamAutoPlaySelectorTest {
             addons = setOf(com.nuvio.tv.core.usenet.BuiltInUsenetService.GROUP_NAME), plugins = setOf("Other")))
     }
 
+    // Fork (sonnysini): episode identity card, see ForkEpisodeCard.
+    private val demonSlayerCard = ForkEpisodeCard.build(
+        listOf(
+            ForkEpisodeCard.Episode(3, 5, listOf("Si fa tutto in modo vistoso a.k.a. Le cose si faranno sgargianti!")),
+            ForkEpisodeCard.Episode(4, 5, listOf("La katana incandescente a.k.a. La spada scarlatta"))
+        ),
+        season = 3,
+        episode = 5,
+        videoId = "kitsu:44081:5"
+    )
+
+    private fun pick(streams: List<Stream>, card: ForkEpisodeCard?) = StreamAutoPlaySelector.selectAutoPlayStream(
+        streams = streams,
+        mode = StreamAutoPlayMode.FIRST_STREAM,
+        regexPattern = "",
+        source = StreamAutoPlaySource.ALL_SOURCES,
+        installedAddonNames = setOf("AIO"),
+        selectedAddons = emptySet(),
+        selectedPlugins = emptySet(),
+        episodeCard = card
+    )
+
+    @Test
+    fun `fork - a source confirmed as the episode starts before unclear and wrong ones`() {
+        val wrong = stream("AIO", url = "https://a/1", filename = "Demon.Slayer.S03E05.La.Spada.Scarlatta.ITA.JPN.1080p.AMZN.WEB-DL.DDP2.0.H265-UBi.mkv")
+        val unclear = stream("AIO", url = "https://a/2", filename = "[Erai-raws] Kimetsu no Yaiba - Yuukaku Hen - 05 [1080p][HEVC][35CC2BCA].mkv")
+        val right = stream("AIO", url = "https://a/3", filename = "Demon.Slayer.Kimetsu.no.Yaiba.2019.S03E05.MULTI.VFF.1080p.WEBRip.VORBIS.2.0.x265-HAPPYRAT.mkv.mkv")
+
+        assertEquals(right, pick(listOf(wrong, unclear, right), demonSlayerCard))
+        assertEquals(unclear, pick(listOf(wrong, unclear), demonSlayerCard))
+        assertEquals(wrong, pick(listOf(wrong, unclear, right), null))
+    }
+
+    @Test
+    fun `fork - only sources of another episode start nothing`() {
+        val wrong = stream("AIO", url = "https://a/1", filename = "Demon.Slayer.3x05.La.Katana.Incandescente.ITA.JPN.1080p.WEB-DL.x264-UBi.mkv")
+        assertNull(pick(listOf(wrong), demonSlayerCard))
+    }
+
+    @Test
+    fun `fork - the next episode of the same release group is skipped when it is another episode`() {
+        val wrong = stream("AIO", url = "https://a/1", bingeGroup = "ubi", filename = "Demon.Slayer.S03E05.La.Spada.Scarlatta.ITA.JPN.1080p.AMZN.WEB-DL.DDP2.0.H265-UBi.mkv")
+        val right = stream("AIO", url = "https://a/3", filename = "Demon.Slayer.Kimetsu.no.Yaiba.2019.S03E05.MULTI.VFF.1080p.WEBRip.VORBIS.2.0.x265-HAPPYRAT.mkv.mkv")
+        val selected = StreamAutoPlaySelector.selectAutoPlayStream(
+            streams = listOf(wrong, right),
+            mode = StreamAutoPlayMode.FIRST_STREAM,
+            regexPattern = "",
+            source = StreamAutoPlaySource.ALL_SOURCES,
+            installedAddonNames = setOf("AIO"),
+            selectedAddons = emptySet(),
+            selectedPlugins = emptySet(),
+            preferredBingeGroup = "ubi",
+            preferBingeGroupInSelection = true,
+            episodeCard = demonSlayerCard
+        )
+        assertEquals(right, selected)
+    }
+
     private fun stream(
         addonName: String,
         url: String? = null,

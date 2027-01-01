@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.screens.player
 
+import com.nuvio.tv.core.player.ForkEpisodeCards
 import android.util.Log
 import com.nuvio.tv.core.player.FilenameEpisodeMatcher
 import com.nuvio.tv.core.player.StreamAutoPlaySelector
@@ -66,7 +67,9 @@ private suspend fun PlayerRuntimeController.forkGuessNextEpisodeStream(
         streamSourceOrder(installedAddons),
         serverStreams.preferredSourceNames(type, nextVideo.id)
     )
-    val allStreams = ordered.flatMap { it.streams }
+    // Fork (sonnysini): sources named as another episode are left out, see ForkEpisodeCard.
+    val episodeCard = ForkEpisodeCards.cardFor(nextVideo.id, nextVideo.season, nextVideo.episode)
+    val allStreams = ForkEpisodeCards.withoutOtherEpisodes(ordered.flatMap { it.streams }, episodeCard)
     if (allStreams.isEmpty()) return null
 
     val nextFilename = FilenameEpisodeMatcher.buildNextFilename(
@@ -98,7 +101,8 @@ private suspend fun PlayerRuntimeController.forkGuessNextEpisodeStream(
         selectedPlugins = if (autoInManual) emptySet() else settings.streamAutoPlaySelectedPlugins,
         preferredBingeGroup = bingeGroup.takeIf { settings.streamAutoPlayPreferBingeGroupForNextEpisode },
         preferBingeGroupInSelection = settings.streamAutoPlayPreferBingeGroupForNextEpisode,
-        bingeGroupOnly = bingeGroupOnlyManual
+        bingeGroupOnly = bingeGroupOnlyManual,
+        episodeCard = episodeCard
     )
 }
 

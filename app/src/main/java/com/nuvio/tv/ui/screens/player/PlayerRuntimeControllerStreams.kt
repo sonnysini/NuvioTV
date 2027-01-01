@@ -1504,7 +1504,8 @@ private suspend fun PlayerRuntimeController.selectEpisodeAutoPlayStream(
         source = settings.streamAutoPlaySource,
         installedAddonNames = installedAddonNames,
         selectedAddons = settings.streamAutoPlaySelectedAddons,
-        selectedPlugins = settings.streamAutoPlaySelectedPlugins
+        selectedPlugins = settings.streamAutoPlaySelectedPlugins,
+        episodeCard = com.nuvio.tv.core.player.ForkEpisodeCards.cardFor(video.id, video.season, video.episode)
     )
 }
 
@@ -2079,6 +2080,8 @@ internal fun PlayerRuntimeController.playNextEpisode(userInitiated: Boolean = fa
         return
     }
     val nextVideo = nextEpisodeVideo ?: return
+    // Fork (sonnysini): the identity card of the next episode, see ForkEpisodeCard.
+    val forkNextCard = com.nuvio.tv.core.player.ForkEpisodeCards.cardFor(nextVideo.id, nextVideo.season, nextVideo.episode)
     val type = contentType ?: return
     val wasPreloaded = nextEpisodePreloadTriggered
     nextEpisodePreloadTriggered = false
@@ -2213,8 +2216,11 @@ internal fun PlayerRuntimeController.playNextEpisode(userInitiated: Boolean = fa
                     preferredServerNames,
                     watchedAddonName
                 )
-                val allStreams = orderedStreams.flattenInSearchOrder()
+                val allStreams = com.nuvio.tv.core.player.ForkEpisodeCards.withoutOtherEpisodes(
+                    orderedStreams.flattenInSearchOrder(), forkNextCard
+                )
                 return StreamAutoPlaySelector.selectAutoPlayStream(
+                    episodeCard = forkNextCard,
                     streams = allStreams,
                     mode = effectiveMode,
                     regexPattern = effectiveRegex,
@@ -2240,7 +2246,9 @@ internal fun PlayerRuntimeController.playNextEpisode(userInitiated: Boolean = fa
                     preferredServerNames,
                     watchedAddonName
                 )
-                val allStreams = orderedStreams.flattenInSearchOrder()
+                val allStreams = com.nuvio.tv.core.player.ForkEpisodeCards.withoutOtherEpisodes(
+                    orderedStreams.flattenInSearchOrder(), forkNextCard
+                )
                 // Early: binge group + filename match (most precise)
                 val nextFilename = com.nuvio.tv.core.player.FilenameEpisodeMatcher.buildNextFilename(
                     filename = currentFilename.orEmpty(),
@@ -2263,6 +2271,7 @@ internal fun PlayerRuntimeController.playNextEpisode(userInitiated: Boolean = fa
                 }
                 // Early fallback: binge group alone
                 return StreamAutoPlaySelector.selectAutoPlayStream(
+                    episodeCard = forkNextCard,
                     streams = allStreams,
                     mode = effectiveMode,
                     regexPattern = effectiveRegex,

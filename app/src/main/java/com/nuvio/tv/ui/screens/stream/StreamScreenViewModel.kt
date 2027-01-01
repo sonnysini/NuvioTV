@@ -151,6 +151,9 @@ class StreamScreenViewModel @Inject constructor(
     private val season: Int? = savedStateHandle.get<String>("season")?.toIntOrNull()
     private val episode: Int? = savedStateHandle.get<String>("episode")?.toIntOrNull()
     private val episodeName: String? = savedStateHandle.getOptionalString("episodeName")
+
+    // Fork (sonnysini): the identity card of this episode, see ForkEpisodeCard.
+    internal fun forkEpisodeCard() = com.nuvio.tv.core.player.ForkEpisodeCards.cardFor(videoId, season, episode)
     private val runtime: Int? = savedStateHandle.get<String>("runtime")?.toIntOrNull()
     private val genres: String? = savedStateHandle.getOptionalString("genres")
     private val year: String? = savedStateHandle.getOptionalString("year")
@@ -689,7 +692,7 @@ class StreamScreenViewModel @Inject constructor(
                     // Try binge group + filename first
                     val bingeAndFilename = if (nextFilename != null) {
                         StreamAutoPlaySelector.selectEarlyBingeGroupMatch(
-                            allStreams.filter { stream ->
+                            com.nuvio.tv.core.player.ForkEpisodeCards.withoutOtherEpisodes(allStreams, forkEpisodeCard()).filter { stream ->
                                 !stream.isExternal() &&
                                     com.nuvio.tv.core.player.FilenameEpisodeMatcher.matches(
                                         stream.behaviorHints?.filename, nextFilename
@@ -701,7 +704,7 @@ class StreamScreenViewModel @Inject constructor(
                     // Try binge group + infoHash when filename match failed or was unavailable
                     val bingeAndInfoHash = if (bingeAndFilename == null && persistedInfoHash != null) {
                         StreamAutoPlaySelector.selectEarlyBingeGroupMatch(
-                            allStreams.filter { stream ->
+                            com.nuvio.tv.core.player.ForkEpisodeCards.withoutOtherEpisodes(allStreams, forkEpisodeCard()).filter { stream ->
                                 !stream.isExternal() &&
                                     stream.infoHash?.equals(persistedInfoHash, ignoreCase = true) == true
                             },
@@ -710,6 +713,7 @@ class StreamScreenViewModel @Inject constructor(
                     } else null
                     // Fall back to binge group alone
                     bingeAndFilename ?: bingeAndInfoHash ?: StreamAutoPlaySelector.selectAutoPlayStream(
+                        episodeCard = forkEpisodeCard(),
                         streams = allStreams,
                         mode = playerSettings.streamAutoPlayMode,
                         regexPattern = playerSettings.streamAutoPlayRegex,
@@ -738,6 +742,7 @@ class StreamScreenViewModel @Inject constructor(
                     null
                 } else {
                     StreamAutoPlaySelector.selectAutoPlayStream(
+                        episodeCard = forkEpisodeCard(),
                         streams = allStreams,
                         mode = playerSettings.streamAutoPlayMode,
                         regexPattern = playerSettings.streamAutoPlayRegex,
@@ -921,6 +926,7 @@ class StreamScreenViewModel @Inject constructor(
                     ) {
                         { groups ->
                             StreamAutoPlaySelector.selectAutoPlayStream(
+                                episodeCard = forkEpisodeCard(),
                                 streams = StreamAutoPlaySelector.orderAddonStreams(
                                     groups, sourceOrder, preferredServerNames
                                 ).flattenInSearchOrder(),
@@ -983,6 +989,7 @@ class StreamScreenViewModel @Inject constructor(
                                 )
                                 val allStreams = orderedStreams.flattenInSearchOrder()
                                 val earlyMatch = StreamAutoPlaySelector.selectAutoPlayStream(
+                                    episodeCard = forkEpisodeCard(),
                                     streams = allStreams,
                                     mode = playerSettings.streamAutoPlayMode,
                                     regexPattern = playerSettings.streamAutoPlayRegex,

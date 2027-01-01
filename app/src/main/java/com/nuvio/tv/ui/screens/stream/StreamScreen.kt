@@ -49,6 +49,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -499,6 +500,7 @@ fun StreamScreen(
 
                 // Right side - Streams container
                 RightStreamSection(
+                    episodeCard = viewModel.forkEpisodeCard(),
                     isLoading = uiState.isLoading,
                     resumeText = resumeText,
                     error = uiState.error,
@@ -811,6 +813,7 @@ private fun LeftContentSection(
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun RightStreamSection(
+    episodeCard: com.nuvio.tv.core.player.ForkEpisodeCard? = null,
     isLoading: Boolean,
     resumeText: String?,
     error: String?,
@@ -1031,6 +1034,7 @@ private fun RightStreamSection(
                         else -> {
                             StreamsList(
                                 streams = streams,
+                                episodeCard = episodeCard,
                                 sharedStream = sharedStream,
                                 partySource = partySource,
                                 onSharedStreamSelected = onSharedStreamSelected,
@@ -1154,6 +1158,7 @@ private fun EmptyState() {
 @Composable
 private fun StreamsList(
     streams: List<Stream>,
+    episodeCard: com.nuvio.tv.core.player.ForkEpisodeCard? = null,
     sharedStream: SharedStream?,
     partySource: PartySource?,
     onSharedStreamSelected: (Stream) -> Unit,
@@ -1176,6 +1181,14 @@ private fun StreamsList(
     onFocusChanged: (Boolean) -> Unit = {},
     onExpandStreams: () -> Unit = {}
 ) {
+    // Fork (sonnysini): sources named as another episode go to the end of their source, greyed out.
+    val forkJudged = remember(streams, episodeCard) {
+        com.nuvio.tv.core.player.ForkEpisodeCards.sinkOtherEpisodes(streams, episodeCard)
+    }
+    @Suppress("NAME_SHADOWING")
+    val streams = remember(forkJudged) { forkJudged.map { it.first } }
+    val forkOnlyOtherEpisodes = forkJudged.isNotEmpty() &&
+        forkJudged.all { it.second?.kind == com.nuvio.tv.core.player.ForkEpisodeCard.Kind.OTHER }
     val isRtl = isRtlLayout()
     val lastKeyRepeatDispatchRef = remember { java.util.concurrent.atomic.AtomicLong(0L) }
     val restoreFocusRequester = remember { FocusRequester() }
@@ -1363,10 +1376,20 @@ private fun StreamsList(
                 modifier = Modifier.padding(vertical = NuvioTheme.spacing.xs),
                 verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)
             ) {
+                if (index == 0 && forkOnlyOtherEpisodes) {
+                    Text(
+                        text = "Nessun link di questo episodio",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = NuvioTheme.extendedColors.textSecondary
+                    )
+                }
                 StreamProviderHeader(streamProviderHeader(stream, streams.getOrNull(index - 1)))
                 val isPartySource = partySource?.matches(stream) == true
                 StreamCard(
                     stream = stream,
+                    forkOtherReason = forkJudged.getOrNull(index)?.second
+                        ?.takeIf { it.kind == com.nuvio.tv.core.player.ForkEpisodeCard.Kind.OTHER }
+                        ?.let { "✕ Altro episodio · ${it.reason}" },
                     showFileSizeBadges = showFileSizeBadges,
                     showAddonLogo = showAddonLogo,
                     badgePlacement = badgePlacement,
@@ -1415,6 +1438,7 @@ private fun StreamProviderHeader(sourceName: String?) {
 @Composable
 private fun StreamCard(
     stream: Stream,
+    forkOtherReason: String? = null,
     showFileSizeBadges: Boolean,
     showAddonLogo: Boolean,
     badgePlacement: StreamBadgePlacement,
@@ -1461,6 +1485,7 @@ private fun StreamCard(
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
+            .then(if (forkOtherReason != null) Modifier.alpha(0.5f) else Modifier)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged {
                 isFocused = it.isFocused
@@ -1546,6 +1571,14 @@ private fun StreamCard(
                             color = NuvioTheme.extendedColors.textSecondary
                         )
                     }
+                }
+
+                if (forkOtherReason != null) {
+                    Text(
+                        text = forkOtherReason,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = NuvioTheme.extendedColors.textSecondary
+                    )
                 }
 
                 if (hasBadges && badgePlacement == StreamBadgePlacement.BOTTOM) {

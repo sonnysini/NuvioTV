@@ -124,7 +124,8 @@ internal fun PlayerRuntimeController.tryFallbackToNextSourceAfterError(
                 installedAddonNames = installedAddonNames,
                 triedKeys = sourceFallbackTriedKeys,
                 failedAddonName = failedAddonName,
-                failedInfoHash = failedInfoHash
+                failedInfoHash = failedInfoHash,
+                episodeCard = com.nuvio.tv.core.player.ForkEpisodeCards.cardFor(videoId, season, episode)
             )
             if (next == null) {
                 val searchDone = !sources.isLoadingSourceStreams &&
@@ -182,7 +183,8 @@ internal fun nextSourceFallbackCandidate(
     installedAddonNames: Set<String>,
     triedKeys: Set<String>,
     failedAddonName: String?,
-    failedInfoHash: String?
+    failedInfoHash: String?,
+    episodeCard: com.nuvio.tv.core.player.ForkEpisodeCard? = null
 ): Stream? {
     val untried = streams.filterNot { stream ->
         stream.sourceFallbackKey() in triedKeys ||
@@ -196,7 +198,8 @@ internal fun nextSourceFallbackCandidate(
         source = settings.streamAutoPlaySource,
         installedAddonNames = installedAddonNames,
         selectedAddons = settings.streamAutoPlaySelectedAddons,
-        selectedPlugins = settings.streamAutoPlaySelectedPlugins
+        selectedPlugins = settings.streamAutoPlaySelectedPlugins,
+        episodeCard = episodeCard
     )
 }
 

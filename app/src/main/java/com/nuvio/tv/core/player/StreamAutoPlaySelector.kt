@@ -119,11 +119,18 @@ object StreamAutoPlaySelector {
         selectedPlugins: Set<String>,
         preferredBingeGroup: String? = null,
         preferBingeGroupInSelection: Boolean = false,
-        bingeGroupOnly: Boolean = false
+        bingeGroupOnly: Boolean = false,
+        episodeCard: ForkEpisodeCard? = null
     ): Stream? {
         // Fork (sonnysini): links seen redirecting to an AIOStreams placeholder video are skipped.
         // Fork (sonnysini): 4K sources are left out on devices that cannot decode them, see ForkDeviceVideoCaps.
-        val streams = ForkDeviceVideoCaps.filterDecodable(ForkDeadLinks.filterAlive(streams))
+        val alive = ForkDeviceVideoCaps.filterDecodable(ForkDeadLinks.filterAlive(streams))
+        // Fork (sonnysini): a source whose name says it is another episode never starts on its own,
+        // not even as the next episode of the same release group, see ForkEpisodeCard.
+        val verdicts: Map<Stream, ForkEpisodeCard.Verdict> = if (episodeCard == null) emptyMap() else {
+            alive.associateWith { ForkEpisodeCards.judge(episodeCard, it)!! }
+        }
+        val streams = if (episodeCard == null) alive else alive.filter { verdicts[it]?.kind != ForkEpisodeCard.Kind.OTHER }
         if (streams.isEmpty()) return null
 
         val effectiveSource = if (!AppFeaturePolicy.pluginsEnabled && source == StreamAutoPlaySource.ENABLED_PLUGINS_ONLY) {
@@ -171,6 +178,16 @@ object StreamAutoPlaySelector {
         if (candidateStreams.isEmpty()) return null
 
         if (mode == StreamAutoPlayMode.MANUAL) return null
+
+        // Fork (sonnysini): a source confirmed as this episode goes before every unclear one, whatever
+        // its priority level; with no confirmed source the unclear ones are picked as before.
+        val confirmed = candidateStreams.filter { verdicts[it]?.kind == ForkEpisodeCard.Kind.CONFIRMED }
+        if (confirmed.isNotEmpty()) {
+            val pick = AutoPlayPriority.cascade(confirmed) { levelStreams ->
+                pickByMode(levelStreams, mode, regexPattern)
+            }
+            if (pick != null) return pick
+        }
 
         // Fork (sonnysini): the mode pick below runs once per priority level, see AutoPlayPriority.
         return AutoPlayPriority.cascade(candidateStreams) { levelStreams ->
