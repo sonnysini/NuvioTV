@@ -729,6 +729,23 @@ fun PlayerScreen(
                 }
 
                 val keyCode = keyEvent.nativeKeyEvent.keyCode
+                // Fork (sonnysini): the remote's menu key (☰) opens the sources panel, like the cloud button.
+                if (keyCode == KeyEvent.KEYCODE_MENU) {
+                    val nothingOpen = !uiState.showSubtitleDelayOverlay &&
+                        !uiState.showEpisodesPanel &&
+                        !uiState.showSourcesPanel && !uiState.showChaptersPanel &&
+                        !uiState.showPartyPanel &&
+                        !uiState.showAudioOverlay &&
+                        !uiState.showSubtitleOverlay &&
+                        !uiState.showSubtitleStylePanel &&
+                        !uiState.showSubtitleTimingDialog &&
+                        !(uiState.showSpeedDialog || uiState.showDiscTitlesDialog)
+                    if (!nothingOpen) return@onPreviewKeyEvent false
+                    if (keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_UP && keyEvent.nativeKeyEvent.repeatCount == 0) {
+                        viewModel.onEvent(PlayerEvent.OnShowSourcesPanel)
+                    }
+                    return@onPreviewKeyEvent true
+                }
                 if (keyCode != KeyEvent.KEYCODE_CAPTIONS && keyCode != KeyEvent.KEYCODE_MEDIA_AUDIO_TRACK) {
                     return@onPreviewKeyEvent false
                 }
