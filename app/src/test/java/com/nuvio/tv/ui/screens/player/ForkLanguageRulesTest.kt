@@ -14,8 +14,9 @@ class ForkLanguageRulesTest {
         subs: List<TrackInfo> = emptyList(),
         addon: List<String> = emptyList(),
         loading: Boolean = false,
-        anime: Boolean = false
-    ) = ForkLanguageRules.verdict(audio, subs, addon, loading, anime)
+        anime: Boolean = false,
+        onlyItalian: Boolean = false
+    ) = ForkLanguageRules.verdict(audio, subs, addon, loading, anime, sourceOnlyItalian = onlyItalian)
 
     @Test
     fun `films need an Italian audio track`() {
@@ -38,6 +39,25 @@ class ForkLanguageRulesTest {
         // Anime: unlabelled audio with Italian subtitles is a maybe, without them a miss.
         assertEquals(Verdict.MAYBE, verdict(listOf(track("und")), addon = listOf("ita"), anime = true))
         assertEquals(Verdict.MISSING, verdict(listOf(track("und")), anime = true))
+    }
+
+    @Test
+    fun `unlabelled audio passes when the source declares only Italian`() {
+        // VixSrc, StreamingCommunity...: Italian sites whose tracks carry no language.
+        assertEquals(Verdict.OK, verdict(listOf(track("und")), onlyItalian = true))
+        assertEquals(Verdict.OK, verdict(listOf(track(null), track(null)), onlyItalian = true))
+        assertEquals(Verdict.OK, verdict(listOf(track("und")), anime = true, onlyItalian = true))
+        // A declared foreign language is still a miss.
+        assertEquals(Verdict.MISSING, verdict(listOf(track("en")), onlyItalian = true))
+    }
+
+    @Test
+    fun `only a manifest naming Italian alone is trusted`() {
+        assertEquals(true, ForkLanguageRules.declaresOnlyItalian(listOf("it")))
+        assertEquals(true, ForkLanguageRules.declaresOnlyItalian(listOf("it", "ITA")))
+        assertEquals(false, ForkLanguageRules.declaresOnlyItalian(listOf("it", "en")))
+        assertEquals(false, ForkLanguageRules.declaresOnlyItalian(listOf("it", "ja")))
+        assertEquals(false, ForkLanguageRules.declaresOnlyItalian(emptyList()))
     }
 
     @Test

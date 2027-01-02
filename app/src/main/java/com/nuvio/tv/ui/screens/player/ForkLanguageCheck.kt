@@ -2,7 +2,9 @@ package com.nuvio.tv.ui.screens.player
 
 import android.util.Log
 import android.widget.Toast
+import com.nuvio.tv.domain.model.scraperIdFromPluginBingeGroup
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -17,7 +19,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * from a subtitle add-on). Otherwise the next matching source plays, up to [MAX_FILES] files in
  * all. Audio with no language is only a "maybe": the search goes on for a declared Italian track,
  * and when none turns up the first "maybe" plays (else the first file), with a notice. Each step
- * is shown under the title on the loading screen.
+ * is shown under the title on the loading screen. A plugin source whose manifest declares Italian as
+ * its only content language is trusted instead: its audio with no language counts as Italian (the
+ * Italian streaming sites never label their tracks).
  *
  * Only auto-selected sources are checked: a source the user picked by hand always plays.
  */
@@ -68,22 +72,31 @@ internal object ForkLanguageRules {
 
     fun isUnknown(language: String?): Boolean = base(language) in unknownCodes
 
+    /** A plugin's manifest content languages name Italian and nothing else. */
+    fun declaresOnlyItalian(contentLanguages: List<String>): Boolean =
+        contentLanguages.isNotEmpty() && contentLanguages.all { base(it) in italianCodes }
+
     /**
      * @param audio the file's audio tracks
      * @param subtitles the file's own subtitle tracks
      * @param addonSubtitleLanguages languages of the subtitles from add-ons (and the stream itself)
      * @param addonSubtitlesLoading the add-on subtitles are still being fetched
+     * @param sourceOnlyItalian the source declares Italian as its only language (see
+     *   [declaresOnlyItalian]): audio with no language is then taken as Italian
      */
     fun verdict(
         audio: List<TrackInfo>,
         subtitles: List<TrackInfo>,
         addonSubtitleLanguages: List<String>,
         addonSubtitlesLoading: Boolean,
-        isAnime: Boolean
+        isAnime: Boolean,
+        sourceOnlyItalian: Boolean = false
     ): Verdict {
         if (audio.any { isItalian(it.language, it.name) }) return Verdict.OK
-        // A track with no language may be Italian or not (seen: English): only a "maybe".
+        // A track with no language may be Italian or not (seen: English): only a "maybe",
+        // unless the source itself says it only has Italian.
         val unlabelled = audio.any { isUnknown(it.language) && !isJapanese(it.language, it.name) }
+        if (unlabelled && sourceOnlyItalian) return Verdict.OK
         if (!isAnime) return if (unlabelled) Verdict.MAYBE else Verdict.MISSING
 
         // Anime: Japanese audio with Italian subtitles is fine too; unlabelled audio is a "maybe".
@@ -164,15 +177,18 @@ private suspend fun PlayerRuntimeController.checkForkLanguage(snapshot: ForkLang
     if (snapshot.audio.isEmpty() || sourceFallbackJob?.isActive == true) return
 
     val isAnime = isForkAnime()
+    val sourceOnlyItalian = forkSourceDeclaresOnlyItalian()
     if (currentStreamUrl != url) return
     val verdict = ForkLanguageRules.verdict(
         audio = snapshot.audio,
         subtitles = snapshot.subtitles,
         addonSubtitleLanguages = snapshot.addonSubtitleLanguages,
         addonSubtitlesLoading = snapshot.addonSubtitlesLoading,
-        isAnime = isAnime
+        isAnime = isAnime,
+        sourceOnlyItalian = sourceOnlyItalian
     )
-    val audioLangs = snapshot.audio.joinToString(",") { it.language ?: "?" }
+    val audioLangs = snapshot.audio.joinToString(",") { it.language ?: "?" } +
+        if (sourceOnlyItalian) " source=it-only" else ""
     if (verdict == ForkLanguageRules.Verdict.WAIT_FOR_ADDON_SUBTITLES) {
         Log.i(LANG_TAG, "WAIT anime audio=$audioLangs: waiting for add-on subtitles")
         return
@@ -211,6 +227,15 @@ private suspend fun PlayerRuntimeController.checkForkLanguage(snapshot: ForkLang
         onExhausted = { giveUpForkLanguage() }
     )
     if (started) setForkStatus(status) else giveUpForkLanguage()
+}
+
+/** The playing source is a plugin's whose manifest declares Italian as its only content language. */
+private suspend fun PlayerRuntimeController.forkSourceDeclaresOnlyItalian(): Boolean {
+    val scraperId = scraperIdFromPluginBingeGroup(currentStreamBingeGroup) ?: return false
+    val scraper = runCatching {
+        withTimeoutOrNull(1_000L) { pluginManager.scrapers.first() }
+    }.getOrNull()?.firstOrNull { it.id == scraperId } ?: return false
+    return ForkLanguageRules.declaresOnlyItalian(scraper.contentLanguage)
 }
 
 /** Text under the title on the loading screen; null gives it back to the player. */
